@@ -50,6 +50,7 @@ forest start ./my-app quick-silver-moon
 実行後:
 - `.worktrees/` ディレクトリが作成され、base の中身が丸ごとコピーされる
 - `.gitignore` に `.worktrees/` が自動追加される
+- 作業コピー内で `name` を名前とする git ブランチが自動作成される
 - stdout に相対パスが出力される（呼び出し元でキャプチャ可能）
 
 ### 作業コピーの削除
@@ -101,6 +102,7 @@ commands = ["git pull"]
 ```text
 1. forest start ./my-app add-auth-feature
 2. cd .worktrees/my-app_add-auth-feature
+   （add-auth-feature ブランチが自動作成済み）
 3. （作業・コミット・プッシュ・PR作成・マージ）
 4. cd ../..
 5. forest finish add-auth-feature
@@ -120,6 +122,7 @@ commands = ["git pull"]
 | 6      | .worktrees/ が見つからない（base ディレクトリ以外で finish を実行） |
 | 7      | worktree が見つからない                                             |
 | 8      | finish コマンドの実行に失敗                                         |
+| 9      | ブランチの作成に失敗                                                |
 
 ## ライセンス
 
