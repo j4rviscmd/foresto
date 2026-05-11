@@ -67,6 +67,17 @@ def _copy_tree(src: Path, dst: Path) -> None:
             _error(f"copy failed: {e}", 4)
 
 
+def _create_branch(name: str, cwd: Path) -> None:
+    result = subprocess.run(
+        ["git", "checkout", "-b", name],
+        capture_output=True,
+        text=True,
+        cwd=cwd,
+    )
+    if result.returncode != 0:
+        _error(f"branch creation failed: {result.stderr.strip()}", 9)
+
+
 def _run_commands(commands: list[str], cwd: Path, error_code: int = 5) -> None:
     for cmd in commands:
         print(f"  running: {cmd}", file=sys.stderr)
@@ -91,6 +102,9 @@ def cmd_start(base_path_str: str, name: str) -> str:
 
     print(f"copying to .worktrees/{worktree_name}...", file=sys.stderr)
     _copy_tree(base_path, worktree_path)
+
+    print(f"creating branch {name}...", file=sys.stderr)
+    _create_branch(name, worktree_path)
 
     config = load_config(base_path)
     if config.start.commands:
