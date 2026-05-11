@@ -44,7 +44,7 @@ forest start <base_path> <name>
 
 ```bash
 forest start ./my-app quick-silver-moon
-# → .worktrees/my-app_quick-silver-moon
+# → .worktrees/quick-silver-moon
 ```
 
 実行後:
@@ -69,7 +69,7 @@ forest finish quick-silver-moon
 ```
 
 実行後:
-- `.worktrees/<basename>_<name>` が削除される
+- `.worktrees/<name>` が削除される
 - `.forest.toml` の finish コマンドが base ディレクトリで実行される
 
 ### 作業コピーの一覧
@@ -101,7 +101,7 @@ commands = ["git pull"]
 
 ```text
 1. forest start ./my-app add-auth-feature
-2. cd .worktrees/my-app_add-auth-feature
+2. cd .worktrees/add-auth-feature
    （add-auth-feature ブランチが自動作成済み）
 3. （作業・コミット・プッシュ・PR作成・マージ）
 4. cd ../..

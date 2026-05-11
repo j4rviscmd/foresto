@@ -26,8 +26,8 @@ def _validate_name(name: str) -> None:
         _error(f"name must be kebab-case (a-z, 0-9, hyphens): {name}", 2)
 
 
-def _generate_worktree_name(base_path: Path, name: str) -> str:
-    return f"{base_path.name}_{name}"
+def _generate_worktree_name(name: str) -> str:
+    return name
 
 
 def _ensure_gitignore(base_path: Path) -> None:
@@ -90,7 +90,7 @@ def cmd_start(base_path_str: str, name: str) -> str:
     base_path = _resolve_base_path(base_path_str)
     _validate_name(name)
 
-    worktree_name = _generate_worktree_name(base_path, name)
+    worktree_name = _generate_worktree_name(name)
     worktrees_dir = base_path / ".worktrees"
     worktree_path = worktrees_dir / worktree_name
 
@@ -122,7 +122,7 @@ def cmd_finish(name: str) -> None:
     if not worktrees_dir.is_dir():
         _error("not in a project root (.worktrees/ not found)", 6)
 
-    worktree_name = _generate_worktree_name(cwd, name)
+    worktree_name = _generate_worktree_name(name)
     worktree_path = worktrees_dir / worktree_name
 
     if not worktree_path.is_dir():
