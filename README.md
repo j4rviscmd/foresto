@@ -121,6 +121,10 @@ commands = ["git pull"]
 | 7      | worktree が見つからない                                             |
 | 8      | finish コマンドの実行に失敗                                         |
 
+## ライセンス
+
+MIT
+
 ## Rust 移植
 
 Python プロトタイプで要件を確認した後、Rust に移植予定。
