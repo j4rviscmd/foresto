@@ -16,6 +16,12 @@ pip install -e .
 
 ## 使い方
 
+### バージョン確認
+
+```bash
+forest --version
+```
+
 ### 作業コピーの作成
 
 ```bash

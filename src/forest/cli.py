@@ -1,11 +1,13 @@
 import argparse
 import sys
+from importlib.metadata import version
 
 from .core import cmd_start, cmd_finish, cmd_list
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="forest")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {version('forest')}")
     sub = parser.add_subparsers(dest="command")
 
     p_start = sub.add_parser("start", help="create an isolated working copy")
