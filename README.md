@@ -79,7 +79,7 @@ commands = ["git pull"]
 
 ## 典型的なワークフロー
 
-```
+```text
 1. forest start ./my-app add-auth-feature
 2. cd .worktrees/my-app_add-auth-feature
 3. （作業・コミット・プッシュ・PR作成・マージ）
@@ -90,17 +90,17 @@ commands = ["git pull"]
 
 ## 終了コード
 
-| コード | 意味 |
-|---|---|
-| 0 | 成功 |
-| 1 | base_path が存在しない |
-| 2 | name が kebab-case ではない |
-| 3 | worktree が既に存在する |
-| 4 | コピーに失敗 |
-| 5 | start コマンドの実行に失敗 |
-| 6 | .worktrees/ が見つからない（base ディレクトリ以外で finish を実行） |
-| 7 | worktree が見つからない |
-| 8 | finish コマンドの実行に失敗 |
+| コード |                                意味                                 |
+| ------ | ------------------------------------------------------------------- |
+| 0      | 成功                                                                |
+| 1      | base_path が存在しない                                              |
+| 2      | name が kebab-case ではない                                         |
+| 3      | worktree が既に存在する                                             |
+| 4      | コピーに失敗                                                        |
+| 5      | start コマンドの実行に失敗                                          |
+| 6      | .worktrees/ が見つからない（base ディレクトリ以外で finish を実行） |
+| 7      | worktree が見つからない                                             |
+| 8      | finish コマンドの実行に失敗                                         |
 
 ## Rust 移植
 
