@@ -1,0 +1,12 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "forest"
+version = "0.1.0"
+description = "CLI tool for creating isolated working copies for parallel AI-assisted development"
+requires-python = ">=3.11"
+
+[project.scripts]
+forest = "forest.cli:main"
