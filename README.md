@@ -7,6 +7,10 @@ AIエージェントでの並行開発時に、プロジェクトの独立した
 ## インストール
 
 ```bash
+# uv（推奨）
+uv pip install -e .
+
+# pip
 pip install -e .
 ```
 
