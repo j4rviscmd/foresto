@@ -16,6 +16,15 @@ pip install -e .
 
 ## 使い方
 
+### サマリ
+
+|             コマンド              |      用途      |                  実行例                   |
+| --------------------------------- | -------------- | ----------------------------------------- |
+| `forest --version`                | バージョン確認 | `forest --version`                        |
+| `forest start <base_path> <name>` | 作業コピー作成 | `forest start ./my-app quick-silver-moon` |
+| `forest finish <name>`            | 作業コピー削除 | `forest finish quick-silver-moon`         |
+| `forest list`                     | 作業コピー一覧 | baseディレクトリから実行                  |
+
 ### バージョン確認
 
 ```bash
