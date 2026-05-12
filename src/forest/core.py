@@ -179,6 +179,7 @@ def cmd_start(base_path_str: str, name: str) -> str:
         _error(f"worktree already exists: {name}", 3)
 
     worktrees_dir.mkdir(exist_ok=True)
+    (worktrees_dir / ".gitkeep").touch()
     _clean_gitignore(base_path)
 
     print(f"copying to .worktrees/{name}...", file=sys.stderr)
