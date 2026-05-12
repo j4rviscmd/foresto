@@ -10,11 +10,32 @@ KEBAB_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 
 
 def _error(msg: str, code: int) -> None:
+    """Print an error message to stderr and terminate the process.
+
+    Args:
+        msg: Human-readable error description.
+        code: Exit status code returned to the shell.
+    """
     print(f"error: {msg}", file=sys.stderr)
     sys.exit(code)
 
 
 def _resolve_base_path(base_path_str: str) -> Path:
+    """Resolve and validate a base directory path.
+
+    Expands ``~`` and makes the path absolute, then verifies the
+    directory actually exists on disk.
+
+    Args:
+        base_path_str: Raw path string (may include ``~`` or relative
+            segments).
+
+    Returns:
+        The fully resolved ``Path`` object.
+
+    Raises:
+        SystemExit: If the resolved path is not an existing directory.
+    """
     p = Path(base_path_str).expanduser().resolve()
     if not p.is_dir():
         _error(f"path does not exist: {base_path_str}", 1)
@@ -22,31 +43,36 @@ def _resolve_base_path(base_path_str: str) -> Path:
 
 
 def _validate_name(name: str) -> None:
+    """Ensure *name* follows kebab-case conventions.
+
+    Valid names contain only lowercase ASCII letters, digits, and hyphens,
+    and must not start or end with a hyphen.
+
+    Args:
+        name: The worktree name to validate.
+
+    Raises:
+        SystemExit: If *name* does not match the kebab-case pattern.
+    """
     if not KEBAB_RE.match(name):
         _error(f"name must be kebab-case (a-z, 0-9, hyphens): {name}", 2)
 
 
-def _generate_worktree_name(name: str) -> str:
-    return name
-
-
-def _ensure_gitignore(base_path: Path) -> None:
-    gitignore = base_path / ".gitignore"
-    entry = ".worktrees/"
-    if gitignore.is_file():
-        content = gitignore.read_text()
-        for line in content.splitlines():
-            if line.strip() == entry:
-                return
-        if not content.endswith("\n"):
-            content += "\n"
-        content += entry + "\n"
-        gitignore.write_text(content)
-    else:
-        gitignore.write_text(entry + "\n")
-
-
 def _copy_tree(src: Path, dst: Path) -> None:
+    """Recursively copy a directory tree, excluding ``.worktrees``.
+
+    Prefers ``rsync`` when available for faster, archive-mode copies.
+    Falls back to :func:`shutil.copytree` with an ignore callback that
+    skips the ``.worktrees`` directory.
+
+    Args:
+        src: Source directory path.
+        dst: Destination directory path (must not exist yet for
+            ``shutil.copytree``).
+
+    Raises:
+        SystemExit: If the copy operation fails.
+    """
     if shutil.which("rsync"):
         result = subprocess.run(
             ["rsync", "-a", "--exclude=.worktrees", f"{src}/", f"{dst}/"],
@@ -68,6 +94,15 @@ def _copy_tree(src: Path, dst: Path) -> None:
 
 
 def _create_branch(name: str, cwd: Path) -> None:
+    """Create and checkout a new git branch in the given working directory.
+
+    Args:
+        name: Branch name (typically the worktree name).
+        cwd: Working directory where the git command is executed.
+
+    Raises:
+        SystemExit: If ``git checkout -b`` returns a non-zero exit code.
+    """
     result = subprocess.run(
         ["git", "checkout", "-b", name],
         capture_output=True,
@@ -79,6 +114,19 @@ def _create_branch(name: str, cwd: Path) -> None:
 
 
 def _run_commands(commands: list[str], cwd: Path, error_code: int = 5) -> None:
+    """Execute a sequence of shell commands sequentially.
+
+    Each command is run via the shell (``shell=True``) in the specified
+    working directory.  Execution stops at the first failure.
+
+    Args:
+        commands: List of shell command strings to execute.
+        cwd: Working directory for command execution.
+        error_code: Exit code to use when a command fails.
+
+    Raises:
+        SystemExit: If any command returns a non-zero exit code.
+    """
     for cmd in commands:
         print(f"  running: {cmd}", file=sys.stderr)
         result = subprocess.run(cmd, shell=True, cwd=cwd)
@@ -87,20 +135,38 @@ def _run_commands(commands: list[str], cwd: Path, error_code: int = 5) -> None:
 
 
 def cmd_start(base_path_str: str, name: str) -> str:
+    """Create a new worktree copy and initialise a git branch.
+
+    Copies the entire project (excluding ``.worktrees/``) into a new
+    directory under ``.worktrees/<name>``, creates and checks out a git
+    branch named *name*, and optionally runs start commands defined in
+    the project configuration.
+
+    Args:
+        base_path_str: Path to the project root directory.
+        name: Worktree identifier in kebab-case.
+
+    Returns:
+        The relative path to the newly created worktree
+        (e.g. ``.worktrees/my-feature``).
+
+    Raises:
+        SystemExit: If the path is invalid, the name is malformed, a
+            worktree with the same name already exists, or any start
+            command fails.
+    """
     base_path = _resolve_base_path(base_path_str)
     _validate_name(name)
 
-    worktree_name = _generate_worktree_name(name)
     worktrees_dir = base_path / ".worktrees"
-    worktree_path = worktrees_dir / worktree_name
+    worktree_path = worktrees_dir / name
 
     if worktree_path.exists():
-        _error(f"worktree already exists: {worktree_name}", 3)
+        _error(f"worktree already exists: {name}", 3)
 
     worktrees_dir.mkdir(exist_ok=True)
-    _ensure_gitignore(base_path)
 
-    print(f"copying to .worktrees/{worktree_name}...", file=sys.stderr)
+    print(f"copying to .worktrees/{name}...", file=sys.stderr)
     _copy_tree(base_path, worktree_path)
 
     print(f"creating branch {name}...", file=sys.stderr)
@@ -111,10 +177,24 @@ def cmd_start(base_path_str: str, name: str) -> str:
         print("running start commands...", file=sys.stderr)
         _run_commands(config.start.commands, worktree_path, error_code=5)
 
-    return f".worktrees/{worktree_name}"
+    return f".worktrees/{name}"
 
 
 def cmd_finish(name: str) -> None:
+    """Remove an existing worktree and optionally run finish commands.
+
+    Deletes the worktree directory at ``.worktrees/<name>`` and runs any
+    finish commands defined in the project configuration.
+
+    Must be called from the project root directory.
+
+    Args:
+        name: Worktree identifier in kebab-case.
+
+    Raises:
+        SystemExit: If the current directory is not a project root, the
+            worktree does not exist, or any finish command fails.
+    """
     cwd = Path.cwd()
     _validate_name(name)
 
@@ -122,13 +202,12 @@ def cmd_finish(name: str) -> None:
     if not worktrees_dir.is_dir():
         _error("not in a project root (.worktrees/ not found)", 6)
 
-    worktree_name = _generate_worktree_name(name)
-    worktree_path = worktrees_dir / worktree_name
+    worktree_path = worktrees_dir / name
 
     if not worktree_path.is_dir():
-        _error(f"worktree not found: {worktree_name}", 7)
+        _error(f"worktree not found: {name}", 7)
 
-    print(f"removing .worktrees/{worktree_name}...", file=sys.stderr)
+    print(f"removing .worktrees/{name}...", file=sys.stderr)
     shutil.rmtree(worktree_path)
 
     config = load_config(cwd)
@@ -138,6 +217,15 @@ def cmd_finish(name: str) -> None:
 
 
 def cmd_list() -> list[str]:
+    """List all existing worktree names under the current project.
+
+    Scans the ``.worktrees/`` directory in the current working directory
+    and returns sorted directory names.
+
+    Returns:
+        A sorted list of worktree names.  Returns an empty list if
+        ``.worktrees/`` does not exist.
+    """
     worktrees_dir = Path.cwd() / ".worktrees"
     if not worktrees_dir.is_dir():
         return []
