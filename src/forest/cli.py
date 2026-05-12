@@ -6,6 +6,17 @@ from .core import cmd_start, cmd_finish, cmd_list
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """Build and return the CLI argument parser for ``forest``.
+
+    Defines three subcommands:
+
+    - ``start`` -- create an isolated working copy.
+    - ``finish`` -- remove a working copy and pull latest changes.
+    - ``list`` -- list active worktrees.
+
+    Returns:
+        The configured :class:`argparse.ArgumentParser` instance.
+    """
     parser = argparse.ArgumentParser(prog="forest")
     parser.add_argument("--version", action="version", version=f"%(prog)s {version('forest')}")
     sub = parser.add_subparsers(dest="command")
@@ -16,6 +27,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_finish = sub.add_parser("finish", help="remove a working copy")
     p_finish.add_argument("name", help="kebab-case identifier of the worktree to remove")
+    p_finish.add_argument("--no-pull", action="store_true", help="skip automatic git pull")
 
     sub.add_parser("list", help="list active worktrees")
 
@@ -23,6 +35,15 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main() -> int:
+    """Entry point for the ``forest`` CLI.
+
+    Parses command-line arguments and dispatches to the appropriate
+    :mod:`core` command function.  Prints help text and returns ``1``
+    when no subcommand is provided.
+
+    Returns:
+        Exit code -- ``0`` on success, ``1`` when no subcommand is given.
+    """
     parser = build_parser()
     args = parser.parse_args()
 
@@ -31,7 +52,7 @@ def main() -> int:
         print(result)
         return 0
     elif args.command == "finish":
-        cmd_finish(args.name)
+        cmd_finish(args.name, no_pull=args.no_pull)
         return 0
     elif args.command == "list":
         for name in cmd_list():
