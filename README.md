@@ -49,7 +49,7 @@ forest start ./my-app quick-silver-moon
 
 実行後:
 - `.worktrees/` ディレクトリが作成され、base の中身が丸ごとコピーされる
-- `.gitignore` に `.worktrees/` が自動追加される
+- `.gitignore` に `.worktrees/` エントリがあれば自動削除される
 - 作業コピー内で `name` を名前とする git ブランチが自動作成される
 - stdout に相対パスが出力される（呼び出し元でキャプチャ可能）
 

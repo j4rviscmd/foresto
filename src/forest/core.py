@@ -58,6 +58,20 @@ def _validate_name(name: str) -> None:
         _error(f"name must be kebab-case (a-z, 0-9, hyphens): {name}", 2)
 
 
+def _clean_gitignore(base_path: Path) -> None:
+    gitignore = base_path / ".gitignore"
+    if not gitignore.is_file():
+        return
+
+    original = gitignore.read_text()
+    lines = original.splitlines(True)
+    cleaned = [line for line in lines if line.strip() not in (".worktrees", ".worktrees/")]
+
+    if cleaned != lines:
+        gitignore.write_text("".join(cleaned))
+        print("cleaned .worktrees entry from .gitignore", file=sys.stderr)
+
+
 def _copy_tree(src: Path, dst: Path) -> None:
     """Recursively copy a directory tree, excluding ``.worktrees``.
 
@@ -165,6 +179,7 @@ def cmd_start(base_path_str: str, name: str) -> str:
         _error(f"worktree already exists: {name}", 3)
 
     worktrees_dir.mkdir(exist_ok=True)
+    _clean_gitignore(base_path)
 
     print(f"copying to .worktrees/{name}...", file=sys.stderr)
     _copy_tree(base_path, worktree_path)
