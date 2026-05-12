@@ -9,6 +9,7 @@ AIエージェントでの並行開発時に、プロジェクトの独立した
 ```bash
 # uv（推奨）
 uv pip install -e .
+uv pip install --system --force-reinstall -e .
 
 # pip
 pip install -e .
