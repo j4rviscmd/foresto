@@ -6,6 +6,8 @@ from pathlib import Path
 
 from .config import load_config
 
+# Pattern matching kebab-case identifiers: lowercase alphanumeric segments
+# joined by hyphens (e.g. "quick-silver-moon").
 KEBAB_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 
 
@@ -59,6 +61,15 @@ def _validate_name(name: str) -> None:
 
 
 def _clean_gitignore(base_path: Path) -> None:
+    """Remove ``.worktrees`` entries from the project ``.gitignore``.
+
+    Reads the ``.gitignore`` file at *base_path*, removes any lines whose
+    stripped content is exactly ``.worktrees`` or ``.worktrees/``, and
+    writes the file back only if lines were actually removed.
+
+    Args:
+        base_path: Project root directory containing the ``.gitignore``.
+    """
     gitignore = base_path / ".gitignore"
     if not gitignore.is_file():
         return
@@ -96,13 +107,10 @@ def _copy_tree(src: Path, dst: Path) -> None:
         if result.returncode != 0:
             _error(f"copy failed: {result.stderr.strip()}", 4)
     else:
-        def _ignore(directory, contents):
-            if ".worktrees" in contents:
-                return [".worktrees"]
-            return []
-
         try:
-            shutil.copytree(src, dst, ignore=_ignore)
+            shutil.copytree(
+                src, dst, ignore=shutil.ignore_patterns(".worktrees")
+            )
         except OSError as e:
             _error(f"copy failed: {e}", 4)
 
@@ -196,20 +204,23 @@ def cmd_start(base_path_str: str, name: str) -> str:
     return f".worktrees/{name}"
 
 
-def cmd_finish(name: str) -> None:
-    """Remove an existing worktree and optionally run finish commands.
+def cmd_finish(name: str, *, no_pull: bool = False) -> None:
+    """Remove an existing worktree, pull latest changes, and optionally run finish commands.
 
-    Deletes the worktree directory at ``.worktrees/<name>`` and runs any
-    finish commands defined in the project configuration.
+    Deletes the worktree directory at ``.worktrees/<name>``, runs ``git pull``
+    on the current branch (unless *no_pull* is ``True``), then runs any finish
+    commands defined in the project configuration.
 
     Must be called from the project root directory.
 
     Args:
         name: Worktree identifier in kebab-case.
+        no_pull: If ``True``, skip the automatic ``git pull``.
 
     Raises:
         SystemExit: If the current directory is not a project root, the
-            worktree does not exist, or any finish command fails.
+            worktree does not exist, ``git pull`` fails, or any finish
+            command fails.
     """
     cwd = Path.cwd()
     _validate_name(name)
@@ -225,6 +236,14 @@ def cmd_finish(name: str) -> None:
 
     print(f"removing .worktrees/{name}...", file=sys.stderr)
     shutil.rmtree(worktree_path)
+
+    if not no_pull:
+        print("running: git pull", file=sys.stderr)
+        result = subprocess.run(
+            ["git", "pull"], cwd=cwd, capture_output=True, text=True
+        )
+        if result.returncode != 0:
+            _error(f"git pull failed: {result.stderr.strip()}", 10)
 
     config = load_config(cwd)
     if config.finish.commands:

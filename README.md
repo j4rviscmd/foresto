@@ -71,7 +71,14 @@ forest finish quick-silver-moon
 
 実行後:
 - `.worktrees/<name>` が削除される
+- 現在のブランチで `git pull` が自動実行される
 - `.forest.toml` の finish コマンドが base ディレクトリで実行される
+
+`--no-pull` オプションで `git pull` をスキップ可能:
+
+```bash
+forest finish --no-pull quick-silver-moon
+```
 
 ### 作業コピーの一覧
 
@@ -95,7 +102,7 @@ base プロジェクトのディレクトリから実行。
 commands = ["npm install"]
 
 [finish]
-commands = ["git pull"]
+commands = ["npm install"]
 ```
 
 - `[start].commands` — コピー完了後に作業コピー内で実行
@@ -129,6 +136,7 @@ commands = ["git pull"]
 | 7      | worktree が見つからない                                             |
 | 8      | finish コマンドの実行に失敗                                         |
 | 9      | ブランチの作成に失敗                                                |
+| 10     | git pull の実行に失敗                                               |
 
 ## ライセンス
 
