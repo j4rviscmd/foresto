@@ -238,6 +238,11 @@ def cmd_finish(name: str, *, no_pull: bool = False) -> None:
     shutil.rmtree(worktree_path)
 
     if not no_pull:
+        index_lock = cwd / ".git" / "index.lock"
+        if index_lock.exists():
+            print("removing stale .git/index.lock", file=sys.stderr)
+            index_lock.unlink()
+
         print("running: git pull", file=sys.stderr)
         result = subprocess.run(
             ["git", "pull"], cwd=cwd, capture_output=True, text=True
