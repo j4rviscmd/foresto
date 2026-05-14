@@ -1,3 +1,17 @@
+"""Core business logic for the forest CLI tool.
+
+Provides functions to create, list, and remove git-worktree-backed working
+copies used for parallel AI-assisted development.  Each worktree is a full
+directory copy (excluding ``.worktrees/``) registered as a real git worktree
+so that standard git tooling (e.g. ``git worktree list``, ``lazygit``) can
+discover and interact with it.
+
+Public API:
+    - :func:`cmd_start`  -- create a new worktree copy and branch.
+    - :func:`cmd_finish` -- remove a worktree and pull latest changes.
+    - :func:`cmd_list`   -- list existing worktree names.
+"""
+
 import re
 import shutil
 import subprocess
@@ -115,6 +129,89 @@ def _copy_tree(src: Path, dst: Path) -> None:
             _error(f"copy failed: {e}", 4)
 
 
+def _register_worktree(base_path: Path, worktree_path: Path, name: str) -> None:
+    """Register a copied worktree directory as a real git worktree.
+
+    Renames the worktree's ``.git/`` directory to ``__.git/``, then creates
+    a ``.git`` *file* (not directory) pointing to the main repo's worktree
+    registration, and writes the registration files under
+    ``<main>/.git/worktrees/<name>/``.
+
+    Args:
+        base_path: The main project root directory.
+        worktree_path: The copied worktree directory.
+        name: Worktree identifier (also used as the registration name).
+
+    Raises:
+        SystemExit: If the registration fails (exit code 11).
+    """
+    git_dir = worktree_path / ".git"
+    backup_dir = worktree_path / "__.git"
+
+    if not git_dir.is_dir():
+        _error("no .git directory found in worktree copy", 11)
+
+    wt_reg = base_path / ".git" / "worktrees" / name
+    if wt_reg.exists():
+        _error(f"git worktree registration already exists: {name}", 11)
+
+    git_dir.rename(backup_dir)
+
+    try:
+        head_content = (backup_dir / "HEAD").read_text().strip()
+
+        wt_reg.mkdir(parents=True)
+        (wt_reg / "locked").write_text("initializing\n")
+        (wt_reg / "HEAD").write_text(f"{head_content}\n")
+        (wt_reg / "commondir").write_text("../..\n")
+        (wt_reg / "gitdir").write_text(f"{worktree_path}/.git\n")
+
+        git_dir.write_text(f"gitdir: {wt_reg}\n")
+
+        (wt_reg / "locked").unlink()
+    except OSError as e:
+        if backup_dir.is_dir():
+            backup_dir.rename(git_dir)
+        if wt_reg.is_dir():
+            shutil.rmtree(wt_reg)
+        _error(f"worktree registration failed: {e}", 11)
+
+    print(f"registered git worktree {name}", file=sys.stderr)
+
+
+def _has_unpushed_commits(worktree_path: Path) -> bool:
+    """Check whether the worktree has commits not pushed to any remote.
+
+    Args:
+        worktree_path: The worktree directory to check.
+
+    Returns:
+        ``True`` if there are unpushed commits, ``False`` otherwise.
+    """
+    upstream = subprocess.run(
+        ["git", "rev-parse", "--abbrev-ref", "@{u}"],
+        capture_output=True,
+        text=True,
+        cwd=worktree_path,
+    )
+    if upstream.returncode == 0:
+        count = subprocess.run(
+            ["git", "rev-list", "@{u}..HEAD", "--count"],
+            capture_output=True,
+            text=True,
+            cwd=worktree_path,
+        )
+        return count.returncode == 0 and int(count.stdout.strip()) > 0
+
+    remote_branches = subprocess.run(
+        ["git", "branch", "-r", "--contains", "HEAD"],
+        capture_output=True,
+        text=True,
+        cwd=worktree_path,
+    )
+    return not bool(remote_branches.stdout.strip())
+
+
 def _create_branch(name: str, cwd: Path) -> None:
     """Create and checkout a new git branch in the given working directory.
 
@@ -193,6 +290,9 @@ def cmd_start(base_path_str: str, name: str) -> str:
     print(f"copying to .worktrees/{name}...", file=sys.stderr)
     _copy_tree(base_path, worktree_path)
 
+    print(f"registering git worktree {name}...", file=sys.stderr)
+    _register_worktree(base_path, worktree_path, name)
+
     print(f"creating branch {name}...", file=sys.stderr)
     _create_branch(name, worktree_path)
 
@@ -234,7 +334,21 @@ def cmd_finish(name: str, *, no_pull: bool = False) -> None:
     if not worktree_path.is_dir():
         _error(f"worktree not found: {name}", 7)
 
+    backup_git = worktree_path / "__.git"
+    if backup_git.is_dir():
+        if _has_unpushed_commits(worktree_path):
+            _error(
+                f"unpushed commits found in '{name}'. "
+                f"Push your changes before finishing.",
+                12,
+            )
+
     print(f"removing .worktrees/{name}...", file=sys.stderr)
+
+    wt_reg = cwd / ".git" / "worktrees" / name
+    if wt_reg.is_dir():
+        shutil.rmtree(wt_reg)
+
     shutil.rmtree(worktree_path)
 
     if not no_pull:

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "forest"
-version = "0.4.1"
+version = "0.5.0"
 description = "CLI tool for creating isolated working copies for parallel AI-assisted development"
 requires-python = ">=3.11"
 
