@@ -2,7 +2,7 @@
 
 AIエージェントでの並行開発時に、プロジェクトの独立した作業コピーを作成するCLIツール。
 
-`git worktree` と違い、`node_modules` や `.env` なども含めて丸ごとコピーするため、プロジェクトごとの依存関係管理を気にせず並行作業が可能。
+`git worktree` と違い、`node_modules` や `.env` なども含めて丸ごとコピーするため、プロジェクトごとの依存関係管理を気にせず並行作業が可能。作業コピーは git worktree として登録されるため、`lazygit` などで切り替えが可能。
 
 ## インストール
 
@@ -51,6 +51,7 @@ forest start ./my-app quick-silver-moon
 実行後:
 - `.worktrees/` ディレクトリが作成され、base の中身が丸ごとコピーされる
 - `.gitignore` に `.worktrees/` エントリがあれば自動削除される
+- コピー先の `.git/` が git worktree として登録される（`git worktree list` で確認可能）
 - 作業コピー内で `name` を名前とする git ブランチが自動作成される
 - stdout に相対パスが出力される（呼び出し元でキャプチャ可能）
 
@@ -70,6 +71,8 @@ forest finish quick-silver-moon
 ```
 
 実行後:
+- 未プッシュのコミットがある場合は警告して停止する
+- git worktree 登録がクリーンアップされる
 - `.worktrees/<name>` が削除される
 - 現在のブランチで `git pull` が自動実行される
 - `.forest.toml` の finish コマンドが base ディレクトリで実行される
@@ -137,6 +140,8 @@ commands = ["npm install"]
 | 8      | finish コマンドの実行に失敗                                         |
 | 9      | ブランチの作成に失敗                                                |
 | 10     | git pull の実行に失敗                                               |
+| 11     | git worktree の登録に失敗                                           |
+| 12     | 未プッシュのコミットが検出された（finish 時）                       |
 
 ## ライセンス
 
