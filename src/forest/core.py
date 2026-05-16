@@ -2,9 +2,9 @@
 
 Provides functions to create, list, and remove git-worktree-backed working
 copies used for parallel AI-assisted development.  Each worktree is a full
-directory copy (excluding ``.worktrees/``) registered as a real git worktree
-so that standard git tooling (e.g. ``git worktree list``, ``lazygit``) can
-discover and interact with it.
+directory copy (excluding ``.worktrees/`` and user-configured patterns)
+registered as a real git worktree so that standard git tooling
+(e.g. ``git worktree list``, ``lazygit``) can discover and interact with it.
 
 Public API:
     - :func:`cmd_start`  -- create a new worktree copy and branch.
@@ -18,7 +18,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from .config import load_config
+from .config import ExcludePatterns, load_config
 
 # Pattern matching kebab-case identifiers: lowercase alphanumeric segments
 # joined by hyphens (e.g. "quick-silver-moon").
@@ -97,34 +97,44 @@ def _clean_gitignore(base_path: Path) -> None:
         print("cleaned .worktrees entry from .gitignore", file=sys.stderr)
 
 
-def _copy_tree(src: Path, dst: Path) -> None:
-    """Recursively copy a directory tree, excluding ``.worktrees``.
+# Directory name that is always excluded from worktree copies.
+_ALWAYS_EXCLUDE = frozenset({".worktrees"})
 
+
+def _copy_tree(
+    src: Path, dst: Path, exclude: ExcludePatterns | None = None
+) -> None:
+    """Recursively copy a directory tree, excluding configured patterns.
+
+    ``.worktrees`` is always excluded regardless of configuration.
     Prefers ``rsync`` when available for faster, archive-mode copies.
-    Falls back to :func:`shutil.copytree` with an ignore callback that
-    skips the ``.worktrees`` directory.
+    Falls back to :func:`shutil.copytree` with an ignore callback.
 
     Args:
         src: Source directory path.
         dst: Destination directory path (must not exist yet for
             ``shutil.copytree``).
+        exclude: User-configured exclusion patterns.
 
     Raises:
         SystemExit: If the copy operation fails.
     """
+    patterns = list(_ALWAYS_EXCLUDE)
+    if exclude is not None:
+        patterns.extend(p for p in exclude.patterns if p not in _ALWAYS_EXCLUDE)
+
     if shutil.which("rsync"):
-        result = subprocess.run(
-            ["rsync", "-a", "--exclude=.worktrees", f"{src}/", f"{dst}/"],
-            capture_output=True,
-            text=True,
-        )
+        args = [
+            "rsync", "-a",
+            *(f"--exclude={p}" for p in patterns),
+            f"{src}/", f"{dst}/",
+        ]
+        result = subprocess.run(args, capture_output=True, text=True)
         if result.returncode != 0:
             _error(f"copy failed: {result.stderr.strip()}", 4)
     else:
         try:
-            shutil.copytree(
-                src, dst, ignore=shutil.ignore_patterns(".worktrees")
-            )
+            shutil.copytree(src, dst, ignore=shutil.ignore_patterns(*patterns))
         except OSError as e:
             _error(f"copy failed: {e}", 4)
 
@@ -287,8 +297,10 @@ def cmd_start(base_path_str: str, name: str) -> str:
     (worktrees_dir / ".gitkeep").touch()
     _clean_gitignore(base_path)
 
+    config = load_config(base_path)
+
     print(f"copying to .worktrees/{name}...", file=sys.stderr)
-    _copy_tree(base_path, worktree_path)
+    _copy_tree(base_path, worktree_path, exclude=config.start.exclude)
 
     print(f"registering git worktree {name}...", file=sys.stderr)
     _register_worktree(base_path, worktree_path, name)
@@ -296,7 +308,6 @@ def cmd_start(base_path_str: str, name: str) -> str:
     print(f"creating branch {name}...", file=sys.stderr)
     _create_branch(name, worktree_path)
 
-    config = load_config(base_path)
     if config.start.commands:
         print("running start commands...", file=sys.stderr)
         _run_commands(config.start.commands, worktree_path, error_code=5)
