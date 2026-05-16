@@ -102,12 +102,14 @@ base プロジェクトのディレクトリから実行。
 ```toml
 [start]
 commands = ["npm install"]
+exclude = ["node_modules", "*.log", ".env"]
 
 [finish]
 commands = ["npm install"]
 ```
 
 - `[start].commands` — コピー完了後に作業コピー内で実行
+- `[start].exclude` — コピー時に除外するグロブパターン（basename レベル）。`.worktrees` は常に除外され上書き不可
 - `[finish].commands` — 削除完了後に base ディレクトリで実行
 
 ファイルがない場合は何も実行されない。
@@ -141,6 +143,7 @@ commands = ["npm install"]
 | 10     | git pull の実行に失敗                                               |
 | 11     | git worktree の登録に失敗                                           |
 | 12     | 未プッシュのコミットが検出された（finish 時）                       |
+| 13     | .forest.toml の exclude パターンが不正                              |
 
 ## ライセンス
 
