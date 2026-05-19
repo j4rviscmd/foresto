@@ -75,14 +75,14 @@ def _validate_name(name: str) -> None:
 
 
 def _clean_gitignore(base_path: Path) -> None:
-    """Remove ``.worktrees`` entries from the project ``.gitignore``.
+    """Remove ``.worktrees`` entries from a ``.gitignore`` file.
 
     Reads the ``.gitignore`` file at *base_path*, removes any lines whose
     stripped content is exactly ``.worktrees`` or ``.worktrees/``, and
     writes the file back only if lines were actually removed.
 
     Args:
-        base_path: Project root directory containing the ``.gitignore``.
+        base_path: Directory containing the ``.gitignore`` to clean.
     """
     gitignore = base_path / ".gitignore"
     if not gitignore.is_file():
@@ -295,12 +295,12 @@ def cmd_start(base_path_str: str, name: str) -> str:
 
     worktrees_dir.mkdir(exist_ok=True)
     (worktrees_dir / ".gitkeep").touch()
-    _clean_gitignore(base_path)
 
     config = load_config(base_path)
 
     print(f"copying to .worktrees/{name}...", file=sys.stderr)
     _copy_tree(base_path, worktree_path, exclude=config.start.exclude)
+    _clean_gitignore(worktree_path)
 
     print(f"registering git worktree {name}...", file=sys.stderr)
     _register_worktree(base_path, worktree_path, name)
