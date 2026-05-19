@@ -222,6 +222,32 @@ def _has_unpushed_commits(worktree_path: Path) -> bool:
     return not bool(remote_branches.stdout.strip())
 
 
+def _sync_index(cwd: Path) -> None:
+    """Populate the git index from HEAD after manual worktree registration.
+
+    When a worktree is registered manually (without ``git worktree add``),
+    no index file is created.  This leaves git with an empty index, causing
+    every tracked file to appear as both deleted and untracked.
+
+    Running ``git read-tree HEAD`` writes the tree object referenced by HEAD
+    into the index without touching the working directory.
+
+    Args:
+        cwd: The worktree directory where the index should be populated.
+
+    Raises:
+        SystemExit: If ``git read-tree`` returns a non-zero exit code.
+    """
+    result = subprocess.run(
+        ["git", "read-tree", "HEAD"],
+        capture_output=True,
+        text=True,
+        cwd=cwd,
+    )
+    if result.returncode != 0:
+        _error(f"index sync failed: {result.stderr.strip()}", 14)
+
+
 def _create_branch(name: str, cwd: Path) -> None:
     """Create and checkout a new git branch in the given working directory.
 
@@ -308,6 +334,9 @@ def cmd_start(base_path_str: str, name: str) -> str:
 
     print(f"registering git worktree {name}...", file=sys.stderr)
     _register_worktree(base_path, worktree_path, name)
+
+    print("syncing git index...", file=sys.stderr)
+    _sync_index(worktree_path)
 
     print(f"creating branch {name}...", file=sys.stderr)
     _create_branch(name, worktree_path)

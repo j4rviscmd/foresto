@@ -144,6 +144,7 @@ commands = ["npm install"]
 | 11     | git worktree の登録に失敗                                           |
 | 12     | 未プッシュのコミットが検出された（finish 時）                       |
 | 13     | .forest.toml の exclude パターンが不正                              |
+| 14     | git index の同期に失敗                                              |
 
 ## ライセンス
 
