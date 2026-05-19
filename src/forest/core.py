@@ -294,13 +294,17 @@ def cmd_start(base_path_str: str, name: str) -> str:
         _error(f"worktree already exists: {name}", 3)
 
     worktrees_dir.mkdir(exist_ok=True)
-    (worktrees_dir / ".gitkeep").touch()
 
     config = load_config(base_path)
 
     print(f"copying to .worktrees/{name}...", file=sys.stderr)
     _copy_tree(base_path, worktree_path, exclude=config.start.exclude)
     _clean_gitignore(worktree_path)
+
+    # Ensure .worktrees/ exists inside the copy so git can track it;
+    # .gitkeep prevents the empty directory from being ignored.
+    (worktree_path / ".worktrees").mkdir(exist_ok=True)
+    (worktree_path / ".worktrees" / ".gitkeep").touch()
 
     print(f"registering git worktree {name}...", file=sys.stderr)
     _register_worktree(base_path, worktree_path, name)
