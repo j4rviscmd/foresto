@@ -265,6 +265,54 @@ def _create_branch(name: str, cwd: Path) -> None:
         _error(f"branch creation failed: {result.stderr.strip()}", 9)
 
 
+def _is_branch_merged(name: str, cwd: Path) -> bool:
+    """Check whether branch *name* is merged into the current HEAD.
+
+    Args:
+        name: Branch name to check.
+        cwd: Working directory where the git command is executed.
+
+    Returns:
+        ``True`` if the branch is fully merged into HEAD.
+    """
+    result = subprocess.run(
+        ["git", "branch", "--merged", "HEAD"],
+        capture_output=True,
+        text=True,
+        cwd=cwd,
+    )
+    if result.returncode != 0:
+        return False
+    merged = [line.strip().removeprefix("* ") for line in result.stdout.splitlines()]
+    return name in merged
+
+
+def _delete_branch(name: str, cwd: Path) -> None:
+    """Delete a local git branch using ``git branch -d``.
+
+    A status message is printed to stderr on both success and failure.
+    Failures are treated as non-fatal warnings -- the function does not
+    raise or exit the process.
+
+    Args:
+        name: Branch name to delete.
+        cwd: Working directory where the git command is executed.
+    """
+    result = subprocess.run(
+        ["git", "branch", "-d", name],
+        capture_output=True,
+        text=True,
+        cwd=cwd,
+    )
+    if result.returncode == 0:
+        print(f"deleted branch '{name}'", file=sys.stderr)
+    else:
+        print(
+            f"warning: could not delete branch '{name}': {result.stderr.strip()}",
+            file=sys.stderr,
+        )
+
+
 def _run_commands(commands: list[str], cwd: Path, error_code: int = 5) -> None:
     """Execute a sequence of shell commands sequentially.
 
@@ -346,11 +394,12 @@ def cmd_start(base_path_str: str, name: str) -> str:
 
 
 def cmd_finish(name: str, *, no_pull: bool = False) -> None:
-    """Remove an existing worktree, pull latest changes, and optionally run finish commands.
+    """Remove an existing worktree, pull latest changes, delete merged branch, and optionally run finish commands.
 
     Deletes the worktree directory at ``.worktrees/<name>``, runs ``git pull``
-    on the current branch (unless *no_pull* is ``True``), then runs any finish
-    commands defined in the project configuration.
+    on the current branch (unless *no_pull* is ``True``), deletes the local
+    branch if it has been merged into HEAD, then runs any finish commands
+    defined in the project configuration.
 
     Must be called from the project root directory.
 
@@ -375,14 +424,12 @@ def cmd_finish(name: str, *, no_pull: bool = False) -> None:
     if not worktree_path.is_dir():
         _error(f"worktree not found: {name}", 7)
 
-    git_file = worktree_path / ".git"
-    if git_file.is_file():
-        if _has_unpushed_commits(worktree_path):
-            _error(
-                f"unpushed commits found in '{name}'. "
-                f"Push your changes before finishing.",
-                12,
-            )
+    if (worktree_path / ".git").is_file() and _has_unpushed_commits(worktree_path):
+        _error(
+            f"unpushed commits found in '{name}'. "
+            f"Push your changes before finishing.",
+            12,
+        )
 
     print(f"removing .worktrees/{name}...", file=sys.stderr)
 
@@ -404,6 +451,14 @@ def cmd_finish(name: str, *, no_pull: bool = False) -> None:
         )
         if result.returncode != 0:
             _error(f"git pull failed: {result.stderr.strip()}", 10)
+
+    if _is_branch_merged(name, cwd):
+        _delete_branch(name, cwd)
+    else:
+        print(
+            f"warning: branch '{name}' is not merged, skipping deletion",
+            file=sys.stderr,
+        )
 
     config = load_config(cwd)
     if config.finish.commands:
