@@ -12,6 +12,7 @@ Public API:
     - :func:`cmd_list`   -- list existing worktree names.
 """
 
+import os
 import re
 import shutil
 import subprocess
@@ -97,6 +98,60 @@ def _clean_gitignore(base_path: Path) -> None:
         print("cleaned .worktrees entry from .gitignore", file=sys.stderr)
 
 
+def _robust_rmtree(path: Path) -> bool:
+    """Delete a directory tree, falling back to an OS-specific force remove.
+
+    Tries :func:`shutil.rmtree` first.  If the directory still exists
+    (typically due to file-locking on Windows), retries with ``rd /s /q``
+    on Windows or ``rm -rf`` on Unix.  Also handles files and symlinks.
+
+    Args:
+        path: Directory, file, or symlink to remove.
+
+    Returns:
+        ``True`` if *path* no longer exists, ``False`` if it could not
+        be removed.
+    """
+    if path.is_symlink():
+        try:
+            path.unlink()
+            return True
+        except OSError:
+            return False
+    if not path.exists():
+        return True
+
+    # Symlinks and regular files can both be unlinked directly.
+    if path.is_file():
+        try:
+            path.unlink()
+            return True
+        except OSError:
+            return False
+
+    shutil.rmtree(path, ignore_errors=True)
+    if not path.exists():
+        return True
+
+    if os.name == "nt":
+        result = subprocess.run(
+            ["cmd", "/c", "rd", "/s", "/q", str(path)],
+            capture_output=True,
+        )
+        if result.returncode != 0 and path.exists():
+            print(
+                f"warning: force-remove failed: {result.stderr.decode().strip()}",
+                file=sys.stderr,
+            )
+    else:
+        subprocess.run(
+            ["rm", "-rf", "--", str(path)],
+            capture_output=True,
+        )
+
+    return not path.exists()
+
+
 # Directory name that is always excluded from worktree copies.
 _ALWAYS_EXCLUDE = frozenset({".worktrees"})
 
@@ -165,7 +220,8 @@ def _register_worktree(base_path: Path, worktree_path: Path, name: str) -> None:
         _error(f"git worktree registration already exists: {name}", 11)
 
     head_content = (git_dir / "HEAD").read_text().strip()
-    shutil.rmtree(git_dir)
+    if not _robust_rmtree(git_dir):
+        _error("failed to remove .git directory from worktree copy", 11)
 
     try:
         wt_reg.mkdir(parents=True)
@@ -178,9 +234,10 @@ def _register_worktree(base_path: Path, worktree_path: Path, name: str) -> None:
 
         (wt_reg / "locked").unlink()
     except OSError as e:
-        if wt_reg.is_dir():
-            shutil.rmtree(wt_reg)
-        shutil.rmtree(worktree_path, ignore_errors=True)
+        if wt_reg.is_dir() and not _robust_rmtree(wt_reg):
+            print(f"warning: could not clean up {wt_reg}", file=sys.stderr)
+        if not _robust_rmtree(worktree_path):
+            print(f"warning: could not clean up {worktree_path}", file=sys.stderr)
         _error(f"worktree registration failed: {e}", 11)
 
     print(f"registered git worktree {name}", file=sys.stderr)
@@ -283,7 +340,7 @@ def _is_branch_merged(name: str, cwd: Path) -> bool:
     )
     if result.returncode != 0:
         return False
-    merged = [line.strip().removeprefix("* ") for line in result.stdout.splitlines()]
+    merged = {line.strip().removeprefix("* ") for line in result.stdout.splitlines()}
     return name in merged
 
 
@@ -434,10 +491,11 @@ def cmd_finish(name: str, *, no_pull: bool = False) -> None:
     print(f"removing .worktrees/{name}...", file=sys.stderr)
 
     wt_reg = cwd / ".git" / "worktrees" / name
-    if wt_reg.is_dir():
-        shutil.rmtree(wt_reg)
+    if wt_reg.is_dir() and not _robust_rmtree(wt_reg):
+        print(f"warning: could not remove {wt_reg}", file=sys.stderr)
 
-    shutil.rmtree(worktree_path)
+    if not _robust_rmtree(worktree_path):
+        print(f"warning: could not remove {worktree_path}", file=sys.stderr)
 
     if not no_pull:
         index_lock = cwd / ".git" / "index.lock"
