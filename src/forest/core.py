@@ -31,30 +31,6 @@ _RMTREE_MAX_RETRIES = 3
 _RMTREE_RETRY_DELAY = 0.5  # seconds
 
 
-def _robust_rmtree(path: Path) -> bool:
-    """Remove a directory tree with retries for transient OS errors.
-
-    On macOS, background processes (Spotlight indexing, Finder generating
-    .DS_Store files) can cause ``shutil.rmtree`` to fail with
-    ``OSError: [Errno 66] Directory not empty``.  This wrapper retries
-    the removal a few times with a short delay to handle such races.
-
-    Args:
-        path: Directory to remove.
-
-    Returns:
-        True if the directory was successfully removed, False otherwise.
-    """
-    for attempt in range(_RMTREE_MAX_RETRIES):
-        try:
-            shutil.rmtree(path)
-            return True
-        except OSError:
-            if attempt < _RMTREE_MAX_RETRIES - 1:
-                time.sleep(_RMTREE_RETRY_DELAY)
-    return False
-
-
 def _error(msg: str, code: int) -> None:
     """Print an error message to stderr and terminate the process.
 
@@ -132,9 +108,10 @@ def _clean_gitignore(base_path: Path) -> None:
 def _robust_rmtree(path: Path) -> bool:
     """Delete a directory tree, falling back to an OS-specific force remove.
 
-    Tries :func:`shutil.rmtree` first.  If the directory still exists
-    (typically due to file-locking on Windows), retries with ``rd /s /q``
-    on Windows or ``rm -rf`` on Unix.  Also handles files and symlinks.
+    Tries :func:`shutil.rmtree` first with retries (to handle transient
+    macOS race conditions from Spotlight/Finder).  If the directory still
+    exists, falls back to ``rd /s /q`` on Windows or ``rm -rf`` on Unix.
+    Also handles files and symlinks.
 
     Args:
         path: Directory, file, or symlink to remove.
@@ -160,9 +137,14 @@ def _robust_rmtree(path: Path) -> bool:
         except OSError:
             return False
 
-    shutil.rmtree(path, ignore_errors=True)
-    if not path.exists():
-        return True
+    # Retry shutil.rmtree to handle transient macOS race conditions
+    # (e.g. Spotlight indexing, .DS_Store generation).
+    for attempt in range(_RMTREE_MAX_RETRIES):
+        shutil.rmtree(path, ignore_errors=True)
+        if not path.exists():
+            return True
+        if attempt < _RMTREE_MAX_RETRIES - 1:
+            time.sleep(_RMTREE_RETRY_DELAY)
 
     if os.name == "nt":
         result = subprocess.run(
