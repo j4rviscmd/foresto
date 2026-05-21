@@ -17,6 +17,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from .config import ExcludePatterns, load_config
@@ -24,6 +25,10 @@ from .config import ExcludePatterns, load_config
 # Pattern matching kebab-case identifiers: lowercase alphanumeric segments
 # joined by hyphens (e.g. "quick-silver-moon").
 KEBAB_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
+
+# Maximum retries for rmtree on macOS where Spotlight/Finder can race.
+_RMTREE_MAX_RETRIES = 3
+_RMTREE_RETRY_DELAY = 0.5  # seconds
 
 
 def _error(msg: str, code: int) -> None:
@@ -91,7 +96,9 @@ def _clean_gitignore(base_path: Path) -> None:
 
     original = gitignore.read_text()
     lines = original.splitlines(True)
-    cleaned = [line for line in lines if line.strip() not in (".worktrees", ".worktrees/")]
+    cleaned = [
+        line for line in lines if line.strip() not in (".worktrees", ".worktrees/")
+    ]
 
     if cleaned != lines:
         gitignore.write_text("".join(cleaned))
@@ -101,9 +108,10 @@ def _clean_gitignore(base_path: Path) -> None:
 def _robust_rmtree(path: Path) -> bool:
     """Delete a directory tree, falling back to an OS-specific force remove.
 
-    Tries :func:`shutil.rmtree` first.  If the directory still exists
-    (typically due to file-locking on Windows), retries with ``rd /s /q``
-    on Windows or ``rm -rf`` on Unix.  Also handles files and symlinks.
+    Tries :func:`shutil.rmtree` first with retries (to handle transient
+    macOS race conditions from Spotlight/Finder).  If the directory still
+    exists, falls back to ``rd /s /q`` on Windows or ``rm -rf`` on Unix.
+    Also handles files and symlinks.
 
     Args:
         path: Directory, file, or symlink to remove.
@@ -129,9 +137,14 @@ def _robust_rmtree(path: Path) -> bool:
         except OSError:
             return False
 
-    shutil.rmtree(path, ignore_errors=True)
-    if not path.exists():
-        return True
+    # Retry shutil.rmtree to handle transient macOS race conditions
+    # (e.g. Spotlight indexing, .DS_Store generation).
+    for attempt in range(_RMTREE_MAX_RETRIES):
+        shutil.rmtree(path, ignore_errors=True)
+        if not path.exists():
+            return True
+        if attempt < _RMTREE_MAX_RETRIES - 1:
+            time.sleep(_RMTREE_RETRY_DELAY)
 
     if os.name == "nt":
         result = subprocess.run(
@@ -156,9 +169,7 @@ def _robust_rmtree(path: Path) -> bool:
 _ALWAYS_EXCLUDE = frozenset({".worktrees"})
 
 
-def _copy_tree(
-    src: Path, dst: Path, exclude: ExcludePatterns | None = None
-) -> None:
+def _copy_tree(src: Path, dst: Path, exclude: ExcludePatterns | None = None) -> None:
     """Recursively copy a directory tree, excluding configured patterns.
 
     ``.worktrees`` is always excluded regardless of configuration.
@@ -180,9 +191,11 @@ def _copy_tree(
 
     if shutil.which("rsync"):
         args = [
-            "rsync", "-a",
+            "rsync",
+            "-a",
             *(f"--exclude={p}" for p in patterns),
-            f"{src}/", f"{dst}/",
+            f"{src}/",
+            f"{dst}/",
         ]
         result = subprocess.run(args, capture_output=True, text=True)
         if result.returncode != 0:
@@ -483,8 +496,7 @@ def cmd_finish(name: str, *, no_pull: bool = False) -> None:
 
     if (worktree_path / ".git").is_file() and _has_unpushed_commits(worktree_path):
         _error(
-            f"unpushed commits found in '{name}'. "
-            f"Push your changes before finishing.",
+            f"unpushed commits found in '{name}'. Push your changes before finishing.",
             12,
         )
 
@@ -537,6 +549,4 @@ def cmd_list() -> list[str]:
     worktrees_dir = Path.cwd() / ".worktrees"
     if not worktrees_dir.is_dir():
         return []
-    return sorted(
-        entry.name for entry in worktrees_dir.iterdir() if entry.is_dir()
-    )
+    return sorted(entry.name for entry in worktrees_dir.iterdir() if entry.is_dir())
