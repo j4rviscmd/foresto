@@ -176,6 +176,15 @@ def _copy_tree(src: Path, dst: Path, exclude: ExcludePatterns | None = None) -> 
     Prefers ``rsync`` when available for faster, archive-mode copies.
     Falls back to :func:`shutil.copytree` with an ignore callback.
 
+    Supports two types of exclusion patterns:
+
+    - **Basename patterns** (no ``/``): exclude matching names at any depth.
+      Passed to rsync as ``--exclude=<pattern>`` and to shutil via
+      :func:`fnmatch.filter`.
+    - **Path patterns** (contains ``/``): exclude specific paths relative
+      to the project root.  Passed to rsync as ``--exclude=<pattern>`` and
+      matched via relative-path comparison in the shutil fallback.
+
     Args:
         src: Source directory path.
         dst: Destination directory path (must not exist yet for
@@ -185,15 +194,23 @@ def _copy_tree(src: Path, dst: Path, exclude: ExcludePatterns | None = None) -> 
     Raises:
         SystemExit: If the copy operation fails.
     """
-    patterns = list(_ALWAYS_EXCLUDE)
+    basename_patterns = list(_ALWAYS_EXCLUDE)
+    path_patterns: list[str] = []
     if exclude is not None:
-        patterns.extend(p for p in exclude.patterns if p not in _ALWAYS_EXCLUDE)
+        basename_patterns.extend(
+            p for p in exclude.basename_patterns if p not in _ALWAYS_EXCLUDE
+        )
+        path_patterns = exclude.path_patterns
 
     if shutil.which("rsync"):
+        # rsync natively supports both basename and path-based exclude patterns:
+        # - patterns without '/' match at any depth
+        # - patterns with '/' are matched against the transfer-relative path
         args = [
             "rsync",
             "-a",
-            *(f"--exclude={p}" for p in patterns),
+            *(f"--exclude={p}" for p in basename_patterns),
+            *(f"--exclude={p}" for p in path_patterns),
             f"{src}/",
             f"{dst}/",
         ]
@@ -201,8 +218,30 @@ def _copy_tree(src: Path, dst: Path, exclude: ExcludePatterns | None = None) -> 
         if result.returncode != 0:
             _error(f"copy failed: {result.stderr.strip()}", 4)
     else:
+        from fnmatch import filter as fnfilter
+
+        path_set = frozenset(path_patterns)
+
+        def _ignore_fn(directory: str, contents: list[str]) -> set[str]:
+            ignored: set[str] = set()
+
+            # Basename matching (same as shutil.ignore_patterns)
+            for pattern in basename_patterns:
+                ignored.update(fnfilter(contents, pattern))
+
+            # Path matching (relative to src root)
+            if path_set:
+                dir_path = Path(directory)
+                rel_dir = dir_path.relative_to(src)
+                for name in contents:
+                    rel_path = (rel_dir / name).as_posix()
+                    if rel_path in path_set:
+                        ignored.add(name)
+
+            return ignored
+
         try:
-            shutil.copytree(src, dst, ignore=shutil.ignore_patterns(*patterns))
+            shutil.copytree(src, dst, ignore=_ignore_fn)
         except OSError as e:
             _error(f"copy failed: {e}", 4)
 
