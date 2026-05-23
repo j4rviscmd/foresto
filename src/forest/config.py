@@ -12,33 +12,68 @@ def _config_error(msg: str) -> None:
 
 @dataclass
 class ExcludePatterns:
-    """Validated list of glob-style exclusion patterns.
+    """Validated list of exclusion patterns.
 
-    Patterns must be basename-level (no path separators).  Each pattern
-    is matched against directory and file names at every depth.
+    Patterns are classified into two categories based on whether they
+    contain a path separator (``/``):
+
+    - **Basename patterns** (no ``/``): matched against directory and file
+      names at every depth (e.g. ``node_modules``, ``dist``).
+    - **Path patterns** (contains ``/``): matched as relative paths from
+      the project root (e.g. ``src-tauri/target``).
+
+    This follows the same semantics as ``.gitignore``: a pattern containing
+    a slash is anchored to the root, otherwise it matches anywhere.
     """
 
-    _patterns: list[str] = field(default_factory=list)
+    _basename_patterns: list[str] = field(default_factory=list)
+    _path_patterns: list[str] = field(default_factory=list)
 
-    def __post_init__(self) -> None:
+    def __init__(self, raw_patterns: list[str] | None = None) -> None:
+        basename: list[str] = []
+        path: list[str] = []
         seen: set[str] = set()
-        deduped: list[str] = []
-        for p in self._patterns:
+
+        for p in raw_patterns or []:
             if not p:
                 _config_error("exclude pattern must not be empty")
-            if "/" in p or "\\" in p:
-                _config_error(f"exclude pattern must not contain path separators: {p!r}")
             if p.startswith("!"):
                 _config_error(f"exclude pattern must not start with '!': {p!r}")
-            if p not in seen:
-                seen.add(p)
-                deduped.append(p)
-        self._patterns = deduped
+
+            # Normalize backslashes to forward slashes for cross-platform support
+            normalized = p.replace("\\", "/")
+            # Strip trailing slash (cosmetic, e.g. "src-tauri/target/")
+            normalized = normalized.rstrip("/")
+
+            if not normalized:
+                _config_error("exclude pattern must not be empty")
+
+            if normalized in seen:
+                continue
+            seen.add(normalized)
+
+            if "/" in normalized:
+                path.append(normalized)
+            else:
+                basename.append(normalized)
+
+        self._basename_patterns = basename
+        self._path_patterns = path
+
+    @property
+    def basename_patterns(self) -> list[str]:
+        """Basename-only patterns matched at any directory level."""
+        return list(self._basename_patterns)
+
+    @property
+    def path_patterns(self) -> list[str]:
+        """Path patterns matched relative to the project root."""
+        return list(self._path_patterns)
 
     @property
     def patterns(self) -> list[str]:
-        """Return a defensive copy of the validated exclusion patterns."""
-        return list(self._patterns)
+        """All patterns combined (basename + path, for backward compatibility)."""
+        return self._basename_patterns + self._path_patterns
 
 
 @dataclass
