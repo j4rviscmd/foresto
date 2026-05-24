@@ -1,34 +1,33 @@
 """Core business logic for the forest CLI tool.
 
 Provides functions to create, list, and remove git-worktree-backed working
-copies used for parallel AI-assisted development.  Each worktree is a full
-directory copy (excluding ``.worktrees/`` and user-configured patterns)
-registered as a real git worktree so that standard git tooling
-(e.g. ``git worktree list``, ``lazygit``) can discover and interact with it.
+copies used for parallel AI-assisted development.  Each worktree is created
+via ``git worktree add`` and may include non-git-managed files (e.g.
+``.env``, ``node_modules``) shared from the main project via the
+``[start].share`` configuration in ``.forest.toml``.
 
 Public API:
-    - :func:`cmd_start`  -- create a new worktree copy and branch.
+    - :func:`cmd_start`  -- create a new worktree and share files.
     - :func:`cmd_finish` -- remove a worktree and pull latest changes.
     - :func:`cmd_list`   -- list existing worktree names.
 """
 
+import fnmatch
 import os
 import re
 import shutil
 import subprocess
 import sys
-import time
 from pathlib import Path
 
-from .config import ExcludePatterns, load_config
+from .config import SharePatterns, load_config
 
 # Pattern matching kebab-case identifiers: lowercase alphanumeric segments
 # joined by hyphens (e.g. "quick-silver-moon").
 KEBAB_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 
-# Maximum retries for rmtree on macOS where Spotlight/Finder can race.
-_RMTREE_MAX_RETRIES = 3
-_RMTREE_RETRY_DELAY = 0.5  # seconds
+# Directories to skip when scanning for share candidates.
+_SKIP_DIRS = frozenset({".worktrees", ".git"})
 
 
 def _error(msg: str, code: int) -> None:
@@ -80,219 +79,196 @@ def _validate_name(name: str) -> None:
         _error(f"name must be kebab-case (a-z, 0-9, hyphens): {name}", 2)
 
 
-def _clean_gitignore(base_path: Path) -> None:
-    """Remove ``.worktrees`` entries from a ``.gitignore`` file.
+def _ensure_gitignore_entry(base_path: Path) -> None:
+    """Ensure ``.worktrees/`` is listed in the project's ``.gitignore``.
 
-    Reads the ``.gitignore`` file at *base_path*, removes any lines whose
-    stripped content is exactly ``.worktrees`` or ``.worktrees/``, and
-    writes the file back only if lines were actually removed.
+    Appends ``.worktrees/`` to ``.gitignore`` if it doesn't already contain
+    an entry for it.  Creates ``.gitignore`` if it doesn't exist.
 
     Args:
-        base_path: Directory containing the ``.gitignore`` to clean.
+        base_path: Project root directory.
     """
     gitignore = base_path / ".gitignore"
-    if not gitignore.is_file():
-        return
+    entry = ".worktrees/"
 
-    original = gitignore.read_text()
-    lines = original.splitlines(True)
-    cleaned = [
-        line for line in lines if line.strip() not in (".worktrees", ".worktrees/")
-    ]
-
-    if cleaned != lines:
-        gitignore.write_text("".join(cleaned))
-        print("cleaned .worktrees entry from .gitignore", file=sys.stderr)
-
-
-def _robust_rmtree(path: Path) -> bool:
-    """Delete a directory tree, falling back to an OS-specific force remove.
-
-    Tries :func:`shutil.rmtree` first with retries (to handle transient
-    macOS race conditions from Spotlight/Finder).  If the directory still
-    exists, falls back to ``rd /s /q`` on Windows or ``rm -rf`` on Unix.
-    Also handles files and symlinks.
-
-    Args:
-        path: Directory, file, or symlink to remove.
-
-    Returns:
-        ``True`` if *path* no longer exists, ``False`` if it could not
-        be removed.
-    """
-    if path.is_symlink():
-        try:
-            path.unlink()
-            return True
-        except OSError:
-            return False
-    if not path.exists():
-        return True
-
-    # Symlinks and regular files can both be unlinked directly.
-    if path.is_file():
-        try:
-            path.unlink()
-            return True
-        except OSError:
-            return False
-
-    # Retry shutil.rmtree to handle transient macOS race conditions
-    # (e.g. Spotlight indexing, .DS_Store generation).
-    for attempt in range(_RMTREE_MAX_RETRIES):
-        shutil.rmtree(path, ignore_errors=True)
-        if not path.exists():
-            return True
-        if attempt < _RMTREE_MAX_RETRIES - 1:
-            time.sleep(_RMTREE_RETRY_DELAY)
-
-    if os.name == "nt":
-        result = subprocess.run(
-            ["cmd", "/c", "rd", "/s", "/q", str(path)],
-            capture_output=True,
-        )
-        if result.returncode != 0 and path.exists():
-            print(
-                f"warning: force-remove failed: {result.stderr.decode().strip()}",
-                file=sys.stderr,
-            )
+    if gitignore.is_file():
+        content = gitignore.read_text()
+        for line in content.splitlines():
+            if line.strip() in (".worktrees", ".worktrees/"):
+                return
+        if not content.endswith("\n"):
+            content += "\n"
+        content += entry + "\n"
+        gitignore.write_text(content)
     else:
-        subprocess.run(
-            ["rm", "-rf", "--", str(path)],
-            capture_output=True,
-        )
+        gitignore.write_text(entry + "\n")
 
-    return not path.exists()
+    print(f"added '{entry}' to .gitignore", file=sys.stderr)
 
 
-# Directory name that is always excluded from worktree copies.
-_ALWAYS_EXCLUDE = frozenset({".worktrees"})
+def _git_worktree_add(base_path: Path, worktree_path: Path, name: str) -> None:
+    """Create a new git worktree with a new branch via ``git worktree add``.
 
-
-def _copy_tree(src: Path, dst: Path, exclude: ExcludePatterns | None = None) -> None:
-    """Recursively copy a directory tree, excluding configured patterns.
-
-    ``.worktrees`` is always excluded regardless of configuration.
-    Prefers ``rsync`` when available for faster, archive-mode copies.
-    Falls back to :func:`shutil.copytree` with an ignore callback.
-
-    Supports two types of exclusion patterns:
-
-    - **Basename patterns** (no ``/``): exclude matching names at any depth.
-      Passed to rsync as ``--exclude=<pattern>`` and to shutil via
-      :func:`fnmatch.filter`.
-    - **Path patterns** (contains ``/``): exclude specific paths relative
-      to the project root.  Passed to rsync as ``--exclude=<pattern>`` and
-      matched via relative-path comparison in the shutil fallback.
-
-    Args:
-        src: Source directory path.
-        dst: Destination directory path (must not exist yet for
-            ``shutil.copytree``).
-        exclude: User-configured exclusion patterns.
-
-    Raises:
-        SystemExit: If the copy operation fails.
-    """
-    basename_patterns = list(_ALWAYS_EXCLUDE)
-    path_patterns: list[str] = []
-    if exclude is not None:
-        basename_patterns.extend(
-            p for p in exclude.basename_patterns if p not in _ALWAYS_EXCLUDE
-        )
-        path_patterns = exclude.path_patterns
-
-    if shutil.which("rsync"):
-        # rsync natively supports both basename and path-based exclude patterns:
-        # - patterns without '/' match at any depth
-        # - patterns with '/' are matched against the transfer-relative path
-        args = [
-            "rsync",
-            "-a",
-            *(f"--exclude={p}" for p in basename_patterns),
-            *(f"--exclude={p}" for p in path_patterns),
-            f"{src}/",
-            f"{dst}/",
-        ]
-        result = subprocess.run(args, capture_output=True, text=True)
-        if result.returncode != 0:
-            _error(f"copy failed: {result.stderr.strip()}", 4)
-    else:
-        from fnmatch import filter as fnfilter
-
-        path_set = frozenset(path_patterns)
-
-        def _ignore_fn(directory: str, contents: list[str]) -> set[str]:
-            ignored: set[str] = set()
-
-            # Basename matching (same as shutil.ignore_patterns)
-            for pattern in basename_patterns:
-                ignored.update(fnfilter(contents, pattern))
-
-            # Path matching (relative to src root)
-            if path_set:
-                dir_path = Path(directory)
-                rel_dir = dir_path.relative_to(src)
-                for name in contents:
-                    rel_path = (rel_dir / name).as_posix()
-                    if rel_path in path_set:
-                        ignored.add(name)
-
-            return ignored
-
-        try:
-            shutil.copytree(src, dst, ignore=_ignore_fn)
-        except OSError as e:
-            _error(f"copy failed: {e}", 4)
-
-
-def _register_worktree(base_path: Path, worktree_path: Path, name: str) -> None:
-    """Register a copied worktree directory as a real git worktree.
-
-    Reads HEAD from the worktree's copied ``.git/`` directory, deletes the
-    directory, then creates a ``.git`` *file* (not directory) pointing to
-    the main repo's worktree registration and writes the registration files
-    under ``<main>/.git/worktrees/<name>/``.
+    Atomically creates the worktree directory, a new branch from HEAD,
+    checks out all git-tracked files, and registers the worktree.
 
     Args:
         base_path: The main project root directory.
-        worktree_path: The copied worktree directory.
-        name: Worktree identifier (also used as the registration name).
+        worktree_path: Target directory for the new worktree.
+        name: Branch name and worktree identifier.
 
     Raises:
-        SystemExit: If the registration fails (exit code 11).
+        SystemExit: If ``git worktree add`` fails (exit code 4).
     """
-    git_dir = worktree_path / ".git"
+    result = subprocess.run(
+        ["git", "worktree", "add", "-b", name, str(worktree_path), "HEAD"],
+        capture_output=True,
+        text=True,
+        cwd=base_path,
+    )
+    if result.returncode != 0:
+        _error(f"git worktree add failed: {result.stderr.strip()}", 4)
 
-    if not git_dir.is_dir():
-        _error("no .git directory found in worktree copy", 11)
 
-    wt_reg = base_path / ".git" / "worktrees" / name
-    if wt_reg.exists():
-        _error(f"git worktree registration already exists: {name}", 11)
+def _git_worktree_remove(base_path: Path, worktree_path: Path) -> None:
+    """Remove a git worktree via ``git worktree remove``.
 
-    head_content = (git_dir / "HEAD").read_text().strip()
-    if not _robust_rmtree(git_dir):
-        _error("failed to remove .git directory from worktree copy", 11)
+    Tries without ``--force`` first, then retries with ``--force`` to
+    handle untracked files (e.g. files added via ``share``).
 
-    try:
-        wt_reg.mkdir(parents=True)
-        (wt_reg / "locked").write_text("initializing\n")
-        (wt_reg / "HEAD").write_text(f"{head_content}\n")
-        (wt_reg / "commondir").write_text("../..\n")
-        (wt_reg / "gitdir").write_text(f"{worktree_path}/.git\n")
+    Args:
+        base_path: The main project root directory.
+        worktree_path: The worktree directory to remove.
 
-        git_dir.write_text(f"gitdir: {wt_reg}\n")
+    Raises:
+        SystemExit: If ``git worktree remove --force`` fails (exit code 11).
+    """
+    result = subprocess.run(
+        ["git", "worktree", "remove", str(worktree_path)],
+        capture_output=True,
+        text=True,
+        cwd=base_path,
+    )
+    if result.returncode == 0:
+        return
 
-        (wt_reg / "locked").unlink()
-    except OSError as e:
-        if wt_reg.is_dir() and not _robust_rmtree(wt_reg):
-            print(f"warning: could not clean up {wt_reg}", file=sys.stderr)
-        if not _robust_rmtree(worktree_path):
-            print(f"warning: could not clean up {worktree_path}", file=sys.stderr)
-        _error(f"worktree registration failed: {e}", 11)
+    result = subprocess.run(
+        ["git", "worktree", "remove", "--force", str(worktree_path)],
+        capture_output=True,
+        text=True,
+        cwd=base_path,
+    )
+    if result.returncode != 0:
+        _error(f"git worktree remove failed: {result.stderr.strip()}", 11)
 
-    print(f"registered git worktree {name}", file=sys.stderr)
+
+def _collect_share_sources(
+    base_path: Path, share: SharePatterns
+) -> list[Path]:
+    """Collect paths matching share patterns from the base project.
+
+    Scans the base project directory for files and directories that match
+    the configured share patterns:
+
+    - **Path patterns** (containing ``/``): resolved as relative paths
+      from the project root.
+    - **Basename patterns** (no ``/``): matched against names at every
+      directory depth using :mod:`fnmatch`.
+
+    Directories named ``.worktrees`` and ``.git`` are always skipped
+    during the scan.  When a directory matches a basename pattern, it is
+    not descended into further (its entire contents are included).
+
+    Args:
+        base_path: The main project root directory.
+        share: Validated share patterns.
+
+    Returns:
+        A list of absolute ``Path`` objects to copy into the worktree.
+    """
+    sources: list[Path] = []
+
+    # Path patterns: direct lookup from project root
+    for pattern in share.path_patterns:
+        target = base_path / pattern
+        if target.exists():
+            sources.append(target)
+        else:
+            print(
+                f"  warning: share path not found, skipping: {pattern}",
+                file=sys.stderr,
+            )
+
+    # Basename patterns: walk the directory tree
+    if share.basename_patterns:
+        for root, dirs, files in os.walk(base_path):
+            # Skip .worktrees and .git
+            dirs[:] = [d for d in dirs if d not in _SKIP_DIRS]
+
+            matched_dirs: set[str] = set()
+            for pattern in share.basename_patterns:
+                matches = fnmatch.filter(list(dirs) + files, pattern)
+                for m in matches:
+                    sources.append(Path(root) / m)
+                    if m in dirs:
+                        matched_dirs.add(m)
+
+            # Don't descend into already-matched directories
+            dirs[:] = [d for d in dirs if d not in matched_dirs]
+
+    return sources
+
+
+def _share_files(
+    base_path: Path, worktree_path: Path, share: SharePatterns
+) -> None:
+    """Copy non-git-managed files matching share patterns into the worktree.
+
+    Prefers ``rsync`` when available for faster, archive-mode copies.
+    Falls back to :mod:`shutil` otherwise.  Share copy failures are
+    treated as warnings and do not terminate the process.
+
+    Args:
+        base_path: The main project root directory.
+        worktree_path: The worktree directory to copy into.
+        share: Validated share patterns.
+    """
+    sources = _collect_share_sources(base_path, share)
+    if not sources:
+        return
+
+    use_rsync = shutil.which("rsync") is not None
+
+    for src in sources:
+        rel = src.relative_to(base_path)
+        dst = worktree_path / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+
+        if use_rsync:
+            if src.is_dir():
+                args = ["rsync", "-a", f"{src}/", f"{dst}/"]
+            else:
+                args = ["rsync", "-a", str(src), str(dst)]
+            result = subprocess.run(args, capture_output=True, text=True)
+            if result.returncode != 0:
+                print(
+                    f"  warning: share copy failed for {rel}: {result.stderr.strip()}",
+                    file=sys.stderr,
+                )
+            else:
+                print(f"  shared: {rel}", file=sys.stderr)
+        else:
+            try:
+                if src.is_dir():
+                    shutil.copytree(src, dst, dirs_exist_ok=True)
+                else:
+                    shutil.copy2(src, dst)
+                print(f"  shared: {rel}", file=sys.stderr)
+            except OSError as e:
+                print(
+                    f"  warning: share copy failed for {rel}: {e}",
+                    file=sys.stderr,
+                )
 
 
 def _has_unpushed_commits(worktree_path: Path) -> bool:
@@ -326,52 +302,6 @@ def _has_unpushed_commits(worktree_path: Path) -> bool:
         cwd=worktree_path,
     )
     return not bool(remote_branches.stdout.strip())
-
-
-def _sync_index(cwd: Path) -> None:
-    """Populate the git index from HEAD after manual worktree registration.
-
-    When a worktree is registered manually (without ``git worktree add``),
-    no index file is created.  This leaves git with an empty index, causing
-    every tracked file to appear as both deleted and untracked.
-
-    Running ``git read-tree HEAD`` writes the tree object referenced by HEAD
-    into the index without touching the working directory.
-
-    Args:
-        cwd: The worktree directory where the index should be populated.
-
-    Raises:
-        SystemExit: If ``git read-tree`` returns a non-zero exit code.
-    """
-    result = subprocess.run(
-        ["git", "read-tree", "HEAD"],
-        capture_output=True,
-        text=True,
-        cwd=cwd,
-    )
-    if result.returncode != 0:
-        _error(f"index sync failed: {result.stderr.strip()}", 14)
-
-
-def _create_branch(name: str, cwd: Path) -> None:
-    """Create and checkout a new git branch in the given working directory.
-
-    Args:
-        name: Branch name (typically the worktree name).
-        cwd: Working directory where the git command is executed.
-
-    Raises:
-        SystemExit: If ``git checkout -b`` returns a non-zero exit code.
-    """
-    result = subprocess.run(
-        ["git", "checkout", "-b", name],
-        capture_output=True,
-        text=True,
-        cwd=cwd,
-    )
-    if result.returncode != 0:
-        _error(f"branch creation failed: {result.stderr.strip()}", 9)
 
 
 def _is_branch_merged(name: str, cwd: Path) -> bool:
@@ -444,12 +374,11 @@ def _run_commands(commands: list[str], cwd: Path, error_code: int = 5) -> None:
 
 
 def cmd_start(base_path_str: str, name: str) -> str:
-    """Create a new worktree copy and initialise a git branch.
+    """Create a new git worktree and share non-git-managed files.
 
-    Copies the entire project (excluding ``.worktrees/``) into a new
-    directory under ``.worktrees/<name>``, creates and checks out a git
-    branch named *name*, and optionally runs start commands defined in
-    the project configuration.
+    Creates a linked git worktree at ``.worktrees/<name>`` with a new
+    branch from HEAD, then copies non-git-managed files matching the
+    ``[start].share`` patterns into the worktree.
 
     Args:
         base_path_str: Path to the project root directory.
@@ -473,27 +402,28 @@ def cmd_start(base_path_str: str, name: str) -> str:
     if worktree_path.exists():
         _error(f"worktree already exists: {name}", 3)
 
-    worktrees_dir.mkdir(exist_ok=True)
-
     config = load_config(base_path)
 
-    print(f"copying to .worktrees/{name}...", file=sys.stderr)
-    _copy_tree(base_path, worktree_path, exclude=config.start.exclude)
-    _clean_gitignore(worktree_path)
+    print(f"creating git worktree .worktrees/{name}...", file=sys.stderr)
+    _git_worktree_add(base_path, worktree_path, name)
 
-    # Ensure .worktrees/ exists inside the copy so git can track it;
-    # .gitkeep prevents the empty directory from being ignored.
-    (worktree_path / ".worktrees").mkdir(exist_ok=True)
-    (worktree_path / ".worktrees" / ".gitkeep").touch()
+    _ensure_gitignore_entry(worktree_path)
 
-    print(f"registering git worktree {name}...", file=sys.stderr)
-    _register_worktree(base_path, worktree_path, name)
+    toml_path = worktree_path / ".forest.toml"
+    if not toml_path.exists():
+        toml_path.write_text(
+            "[start]\n"
+            "# commands = [\"npm install\"]\n"
+            "# share = [\".env\", \"node_modules\"]\n"
+            "\n"
+            "[finish]\n"
+            "# commands = [\"npm install\"]\n"
+        )
+        print("created .forest.toml", file=sys.stderr)
 
-    print("syncing git index...", file=sys.stderr)
-    _sync_index(worktree_path)
-
-    print(f"creating branch {name}...", file=sys.stderr)
-    _create_branch(name, worktree_path)
+    if config.start.share.patterns:
+        print("sharing non-git files...", file=sys.stderr)
+        _share_files(base_path, worktree_path, config.start.share)
 
     if config.start.commands:
         print("running start commands...", file=sys.stderr)
@@ -503,9 +433,9 @@ def cmd_start(base_path_str: str, name: str) -> str:
 
 
 def cmd_finish(name: str, *, no_pull: bool = False) -> None:
-    """Remove an existing worktree, pull latest changes, delete merged branch, and optionally run finish commands.
+    """Remove a git worktree, pull latest changes, and delete merged branch.
 
-    Deletes the worktree directory at ``.worktrees/<name>``, runs ``git pull``
+    Removes the worktree at ``.worktrees/<name>``, runs ``git pull``
     on the current branch (unless *no_pull* is ``True``), deletes the local
     branch if it has been merged into HEAD, then runs any finish commands
     defined in the project configuration.
@@ -533,20 +463,17 @@ def cmd_finish(name: str, *, no_pull: bool = False) -> None:
     if not worktree_path.is_dir():
         _error(f"worktree not found: {name}", 7)
 
-    if (worktree_path / ".git").is_file() and _has_unpushed_commits(worktree_path):
+    if not (worktree_path / ".git").exists():
+        _error(f"directory exists but is not a valid worktree: {name}", 7)
+
+    if _has_unpushed_commits(worktree_path):
         _error(
             f"unpushed commits found in '{name}'. Push your changes before finishing.",
             12,
         )
 
     print(f"removing .worktrees/{name}...", file=sys.stderr)
-
-    wt_reg = cwd / ".git" / "worktrees" / name
-    if wt_reg.is_dir() and not _robust_rmtree(wt_reg):
-        print(f"warning: could not remove {wt_reg}", file=sys.stderr)
-
-    if not _robust_rmtree(worktree_path):
-        print(f"warning: could not remove {worktree_path}", file=sys.stderr)
+    _git_worktree_remove(cwd, worktree_path)
 
     if not no_pull:
         index_lock = cwd / ".git" / "index.lock"
