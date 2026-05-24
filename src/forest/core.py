@@ -16,6 +16,7 @@ import fnmatch
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -130,18 +131,70 @@ def _git_worktree_add(base_path: Path, worktree_path: Path, name: str) -> None:
         _error(f"git worktree add failed: {result.stderr.strip()}", 4)
 
 
+def _handle_rmtree_error(func, path, exc_info):
+    """Handle removal errors from shutil.rmtree by retrying with elevated permissions.
+
+    When a ``PermissionError`` occurs (e.g. read-only files), the handler
+    adds write permission to the target and retries the failed operation.
+    All other exceptions are re-raised unchanged.
+
+    Args:
+        func: The callable that failed (e.g. ``os.remove`` or ``os.rmdir``).
+        path: Path to the file or directory that caused the error.
+        exc_info: Triple of ``(type, value, traceback)`` from ``sys.exc_info()``.
+    """
+    if isinstance(exc_info[1], PermissionError):
+        os.chmod(path, stat.S_IWUSR | stat.S_IRUSR)
+        func(path)
+    else:
+        raise exc_info[1]
+
+
+def _force_remove_worktree(worktree_path: Path, base_path: Path) -> None:
+    """Force-remove a worktree directory and clean up git metadata.
+
+    Falls back to shutil.rmtree when ``git worktree remove --force`` fails.
+    Handles permission errors via chmod retry.  After physical removal,
+    runs ``git worktree prune`` to clean stale metadata.
+
+    Args:
+        worktree_path: The worktree directory to remove.
+        base_path: The main project root directory.
+
+    Raises:
+        SystemExit: If forced removal fails (exit code 11).
+    """
+    print(
+        f"git worktree remove failed, force-removing {worktree_path}...",
+        file=sys.stderr,
+    )
+    try:
+        shutil.rmtree(worktree_path, onerror=_handle_rmtree_error)
+    except OSError as e:
+        _error(f"failed to force-remove worktree directory: {e}", 11)
+
+    subprocess.run(
+        ["git", "worktree", "prune"],
+        capture_output=True,
+        text=True,
+        cwd=base_path,
+    )
+
+
 def _git_worktree_remove(base_path: Path, worktree_path: Path) -> None:
     """Remove a git worktree via ``git worktree remove``.
 
     Tries without ``--force`` first, then retries with ``--force`` to
-    handle untracked files (e.g. files added via ``share``).
+    handle untracked files (e.g. files added via ``share``).  If both
+    fail, falls back to :func:`_force_remove_worktree` (shutil.rmtree
+    + git worktree prune).
 
     Args:
         base_path: The main project root directory.
         worktree_path: The worktree directory to remove.
 
     Raises:
-        SystemExit: If ``git worktree remove --force`` fails (exit code 11).
+        SystemExit: If all removal methods fail (exit code 11).
     """
     result = subprocess.run(
         ["git", "worktree", "remove", str(worktree_path)],
@@ -158,8 +211,14 @@ def _git_worktree_remove(base_path: Path, worktree_path: Path) -> None:
         text=True,
         cwd=base_path,
     )
-    if result.returncode != 0:
-        _error(f"git worktree remove failed: {result.stderr.strip()}", 11)
+    if result.returncode == 0:
+        return
+
+    print(
+        f"warning: git worktree remove --force failed: {result.stderr.strip()}",
+        file=sys.stderr,
+    )
+    _force_remove_worktree(worktree_path, base_path)
 
 
 def _collect_share_sources(
