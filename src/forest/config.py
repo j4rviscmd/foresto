@@ -11,16 +11,16 @@ def _config_error(msg: str) -> None:
 
 
 @dataclass
-class ExcludePatterns:
-    """Validated list of exclusion patterns.
+class SharePatterns:
+    """Validated list of share patterns for non-git-managed files.
 
     Patterns are classified into two categories based on whether they
     contain a path separator (``/``):
 
     - **Basename patterns** (no ``/``): matched against directory and file
-      names at every depth (e.g. ``node_modules``, ``dist``).
+      names at every depth (e.g. ``.env``, ``node_modules``).
     - **Path patterns** (contains ``/``): matched as relative paths from
-      the project root (e.g. ``src-tauri/target``).
+      the project root (e.g. ``secrets/local.env``).
 
     This follows the same semantics as ``.gitignore``: a pattern containing
     a slash is anchored to the root, otherwise it matches anywhere.
@@ -36,17 +36,17 @@ class ExcludePatterns:
 
         for p in raw_patterns or []:
             if not p:
-                _config_error("exclude pattern must not be empty")
+                _config_error("share pattern must not be empty")
             if p.startswith("!"):
-                _config_error(f"exclude pattern must not start with '!': {p!r}")
+                _config_error(f"share pattern must not start with '!': {p!r}")
 
-            # Normalize backslashes to forward slashes for cross-platform support
-            normalized = p.replace("\\", "/")
-            # Strip trailing slash (cosmetic, e.g. "src-tauri/target/")
-            normalized = normalized.rstrip("/")
+            normalized = p.replace("\\", "/").rstrip("/")
 
             if not normalized:
-                _config_error("exclude pattern must not be empty")
+                _config_error("share pattern must not be empty")
+
+            if ".." in normalized.split("/"):
+                _config_error(f"share pattern must not contain '..': {p!r}")
 
             if normalized in seen:
                 continue
@@ -72,7 +72,7 @@ class ExcludePatterns:
 
     @property
     def patterns(self) -> list[str]:
-        """All patterns combined (basename + path, for backward compatibility)."""
+        """All patterns combined (basename + path)."""
         return self._basename_patterns + self._path_patterns
 
 
@@ -82,12 +82,11 @@ class StepConfig:
 
     Attributes:
         commands: Shell commands to execute during the step.
-        exclude: Glob-style patterns for directories and files to exclude
-            when copying the project.
+        share: Patterns for non-git-managed files to copy into the worktree.
     """
 
     commands: list[str] = field(default_factory=list)
-    exclude: ExcludePatterns = field(default_factory=ExcludePatterns)
+    share: SharePatterns = field(default_factory=SharePatterns)
 
 
 @dataclass
@@ -126,7 +125,7 @@ def load_config(base_path: Path) -> Config:
     return Config(
         start=StepConfig(
             commands=start_section.get("commands", []),
-            exclude=ExcludePatterns(start_section.get("exclude", [])),
+            share=SharePatterns(start_section.get("share", [])),
         ),
         finish=StepConfig(
             commands=finish_section.get("commands", []),
