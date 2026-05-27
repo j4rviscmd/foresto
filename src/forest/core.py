@@ -196,28 +196,22 @@ def _git_worktree_remove(base_path: Path, worktree_path: Path) -> None:
     Raises:
         SystemExit: If all removal methods fail (exit code 11).
     """
-    result = subprocess.run(
-        ["git", "worktree", "remove", str(worktree_path)],
-        capture_output=True,
-        text=True,
-        cwd=base_path,
-    )
-    if result.returncode == 0:
-        return
+    for force in (False, True):
+        args = ["git", "worktree", "remove"]
+        if force:
+            args.append("--force")
+        args.append(str(worktree_path))
+        result = subprocess.run(
+            args, capture_output=True, text=True, cwd=base_path
+        )
+        if result.returncode == 0:
+            return
+        if force:
+            print(
+                f"warning: git worktree remove --force failed: {result.stderr.strip()}",
+                file=sys.stderr,
+            )
 
-    result = subprocess.run(
-        ["git", "worktree", "remove", "--force", str(worktree_path)],
-        capture_output=True,
-        text=True,
-        cwd=base_path,
-    )
-    if result.returncode == 0:
-        return
-
-    print(
-        f"warning: git worktree remove --force failed: {result.stderr.strip()}",
-        file=sys.stderr,
-    )
     _force_remove_worktree(worktree_path, base_path)
 
 
@@ -302,32 +296,36 @@ def _share_files(
         rel = src.relative_to(base_path)
         dst = worktree_path / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
+        is_dir = src.is_dir()
 
         if use_rsync:
-            if src.is_dir():
-                args = ["rsync", "-a", f"{src}/", f"{dst}/"]
-            else:
-                args = ["rsync", "-a", str(src), str(dst)]
-            result = subprocess.run(args, capture_output=True, text=True)
+            src_arg = f"{src}/" if is_dir else str(src)
+            dst_arg = f"{dst}/" if is_dir else str(dst)
+            result = subprocess.run(
+                ["rsync", "-a", src_arg, dst_arg],
+                capture_output=True,
+                text=True,
+            )
             if result.returncode != 0:
                 print(
                     f"  warning: share copy failed for {rel}: {result.stderr.strip()}",
                     file=sys.stderr,
                 )
-            else:
-                print(f"  shared: {rel}", file=sys.stderr)
+                continue
         else:
             try:
-                if src.is_dir():
+                if is_dir:
                     shutil.copytree(src, dst, dirs_exist_ok=True)
                 else:
                     shutil.copy2(src, dst)
-                print(f"  shared: {rel}", file=sys.stderr)
             except OSError as e:
                 print(
                     f"  warning: share copy failed for {rel}: {e}",
                     file=sys.stderr,
                 )
+                continue
+
+        print(f"  shared: {rel}", file=sys.stderr)
 
 
 def _has_unpushed_commits(worktree_path: Path) -> bool:
@@ -361,6 +359,45 @@ def _has_unpushed_commits(worktree_path: Path) -> bool:
         cwd=worktree_path,
     )
     return not bool(remote_branches.stdout.strip())
+
+
+def _resolve_branch_name(name: str, cwd: Path) -> str | None:
+    """Resolve *name* to an actual branch name, allowing prefix matches.
+
+    First checks for an exact match, then searches for branches ending
+    with ``/<name>`` (e.g. ``feature/<name>``).
+
+    Returns:
+        The resolved branch name, or ``None`` if ambiguous or not found.
+    """
+    result = subprocess.run(
+        ["git", "branch", "--format=%(refname:short)"],
+        capture_output=True,
+        text=True,
+        cwd=cwd,
+    )
+    if result.returncode != 0:
+        return name
+
+    branches = [line.strip() for line in result.stdout.splitlines() if line.strip()]
+
+    if name in branches:
+        return name
+
+    suffix = "/" + name
+    candidates = [b for b in branches if b.endswith(suffix)]
+
+    if len(candidates) == 1:
+        return candidates[0]
+
+    if len(candidates) > 1:
+        print(
+            f"warning: multiple branches match '*{suffix}': "
+            f"{', '.join(sorted(candidates))}, skipping deletion",
+            file=sys.stderr,
+        )
+
+    return None
 
 
 def _is_branch_merged(name: str, cwd: Path) -> bool:
@@ -547,11 +584,17 @@ def cmd_finish(name: str, *, no_pull: bool = False) -> None:
         if result.returncode != 0:
             _error(f"git pull failed: {result.stderr.strip()}", 10)
 
-    if _is_branch_merged(name, cwd):
-        _delete_branch(name, cwd)
+    resolved = _resolve_branch_name(name, cwd)
+    if resolved is None:
+        print(
+            f"warning: branch '{name}' not found, skipping deletion",
+            file=sys.stderr,
+        )
+    elif _is_branch_merged(resolved, cwd):
+        _delete_branch(resolved, cwd)
     else:
         print(
-            f"warning: branch '{name}' is not merged, skipping deletion",
+            f"warning: branch '{resolved}' is not merged, skipping deletion",
             file=sys.stderr,
         )
 
