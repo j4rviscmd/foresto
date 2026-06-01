@@ -215,9 +215,7 @@ def _git_worktree_remove(base_path: Path, worktree_path: Path) -> None:
     _force_remove_worktree(worktree_path, base_path)
 
 
-def _collect_share_sources(
-    base_path: Path, share: SharePatterns
-) -> list[Path]:
+def _collect_share_sources(base_path: Path, share: SharePatterns) -> list[Path]:
     """Collect paths matching share patterns from the base project.
 
     Scans the base project directory for files and directories that match
@@ -379,7 +377,9 @@ def _resolve_branch_name(name: str, cwd: Path) -> str | None:
     if result.returncode != 0:
         return name
 
-    branches = [line.strip() for line in result.stdout.splitlines() if line.strip()]
+    branches = [
+        line.strip() for line in result.stdout.splitlines() if line.strip()
+    ]
 
     if name in branches:
         return name
@@ -418,7 +418,9 @@ def _is_branch_merged(name: str, cwd: Path) -> bool:
     )
     if result.returncode != 0:
         return False
-    merged = {line.strip().removeprefix("* ") for line in result.stdout.splitlines()}
+    merged = {
+        line.strip().removeprefix("* ") for line in result.stdout.splitlines()
+    }
     return name in merged
 
 
@@ -466,7 +468,9 @@ def _run_commands(commands: list[str], cwd: Path, error_code: int = 5) -> None:
         print(f"  running: {cmd}", file=sys.stderr)
         result = subprocess.run(cmd, shell=True, cwd=cwd)
         if result.returncode != 0:
-            _error(f"command failed (exit {result.returncode}): {cmd}", error_code)
+            _error(
+                f"command failed (exit {result.returncode}): {cmd}", error_code
+            )
 
 
 def cmd_start(base_path_str: str, name: str) -> str:
@@ -509,11 +513,11 @@ def cmd_start(base_path_str: str, name: str) -> str:
     if not toml_path.exists():
         toml_path.write_text(
             "[start]\n"
-            "# commands = [\"npm install\"]\n"
-            "# share = [\".env\", \"node_modules\"]\n"
+            '# commands = ["npm install"]\n'
+            '# share = [".env", "node_modules"]\n'
             "\n"
             "[finish]\n"
-            "# commands = [\"npm install\"]\n"
+            '# commands = ["npm install"]\n'
         )
         print("created .forest.toml", file=sys.stderr)
 
@@ -617,4 +621,6 @@ def cmd_list() -> list[str]:
     worktrees_dir = Path.cwd() / ".worktrees"
     if not worktrees_dir.is_dir():
         return []
-    return sorted(entry.name for entry in worktrees_dir.iterdir() if entry.is_dir())
+    return sorted(
+        entry.name for entry in worktrees_dir.iterdir() if entry.is_dir()
+    )
