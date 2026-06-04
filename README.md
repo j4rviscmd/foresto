@@ -72,7 +72,7 @@ forest finish quick-silver-moon
 - 未プッシュのコミットがある場合は警告して停止する
 - `git worktree remove` で作業ディレクトリが削除される
 - 現在のブランチで `git pull` が自動実行される
-- マージ済みの local ブランチが自動削除される（未マージの場合は警告してスキップ）
+- local ブランチが自動削除される
 - `.forest.toml` の finish コマンドが base ディレクトリで実行される
 
 `--no-pull` オプションで `git pull` をスキップ可能:
@@ -125,7 +125,7 @@ commands = ["npm install"]
 4. cd ../..
 5. forest finish add-auth-feature
    → git pull が自動実行され、マージ済みの変更が base に反映される
-   → マージ済みの local ブランチが自動削除される
+   → local ブランチが自動削除される
 ```
 
 ## 終了コード

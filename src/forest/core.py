@@ -400,32 +400,8 @@ def _resolve_branch_name(name: str, cwd: Path) -> str | None:
     return None
 
 
-def _is_branch_merged(name: str, cwd: Path) -> bool:
-    """Check whether branch *name* is merged into the current HEAD.
-
-    Args:
-        name: Branch name to check.
-        cwd: Working directory where the git command is executed.
-
-    Returns:
-        ``True`` if the branch is fully merged into HEAD.
-    """
-    result = subprocess.run(
-        ["git", "branch", "--merged", "HEAD"],
-        capture_output=True,
-        text=True,
-        cwd=cwd,
-    )
-    if result.returncode != 0:
-        return False
-    merged = {
-        line.strip().removeprefix("* ") for line in result.stdout.splitlines()
-    }
-    return name in merged
-
-
 def _delete_branch(name: str, cwd: Path) -> None:
-    """Delete a local git branch using ``git branch -d``.
+    """Delete a local git branch using ``git branch -D``.
 
     A status message is printed to stderr on both success and failure.
     Failures are treated as non-fatal warnings -- the function does not
@@ -436,7 +412,7 @@ def _delete_branch(name: str, cwd: Path) -> None:
         cwd: Working directory where the git command is executed.
     """
     result = subprocess.run(
-        ["git", "branch", "-d", name],
+        ["git", "branch", "-D", name],
         capture_output=True,
         text=True,
         cwd=cwd,
@@ -533,12 +509,11 @@ def cmd_start(base_path_str: str, name: str) -> str:
 
 
 def cmd_finish(name: str, *, no_pull: bool = False) -> None:
-    """Remove a git worktree, pull latest changes, and delete merged branch.
+    """Remove a git worktree, pull latest changes, and delete the branch.
 
     Removes the worktree at ``.worktrees/<name>``, runs ``git pull``
     on the current branch (unless *no_pull* is ``True``), deletes the local
-    branch if it has been merged into HEAD, then runs any finish commands
-    defined in the project configuration.
+    branch, then runs any finish commands defined in the project configuration.
 
     Must be called from the project root directory.
 
@@ -594,13 +569,8 @@ def cmd_finish(name: str, *, no_pull: bool = False) -> None:
             f"warning: branch '{name}' not found, skipping deletion",
             file=sys.stderr,
         )
-    elif _is_branch_merged(resolved, cwd):
-        _delete_branch(resolved, cwd)
     else:
-        print(
-            f"warning: branch '{resolved}' is not merged, skipping deletion",
-            file=sys.stderr,
-        )
+        _delete_branch(resolved, cwd)
 
     config = load_config(cwd)
     if config.finish.commands:
