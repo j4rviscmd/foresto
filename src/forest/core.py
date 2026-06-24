@@ -14,12 +14,22 @@ Public API:
 
 import fnmatch
 import os
+import platform
 import re
 import shutil
 import stat
 import subprocess
 import sys
+import time
 from pathlib import Path
+
+# Optional dependency used to detect processes locking a worktree on Windows.
+# Imported defensively so the CLI still works (without lock detection) if the
+# package is unavailable -- core commands must not hard-fail on import.
+try:
+    import psutil
+except ImportError:  # pragma: no cover - exercised only when psutil is absent
+    psutil = None  # type: ignore[assignment]
 
 from .config import SharePatterns, load_config
 
@@ -150,29 +160,189 @@ def _handle_rmtree_error(func, path, exc_info):
         raise exc_info[1]
 
 
-def _force_remove_worktree(worktree_path: Path, base_path: Path) -> None:
+def _find_processes_locking_path(path: Path) -> list:
+    """Find processes whose current working directory is under *path*.
+
+    Used on Windows to detect processes (e.g. a terminal shell opened to the
+    worktree) that hold an OS-level lock preventing directory removal.  Only
+    the *current working directory* is checked -- intentionally NOT open file
+    handles, so that editors (e.g. Code.exe) merely having files open under the
+    worktree are not offered for termination.
+
+    Returns an empty list when psutil is unavailable or *path* does not exist.
+
+    Args:
+        path: The directory path to check for locks.
+
+    Returns:
+        A list of psutil.Process objects whose cwd is *path* or beneath it.
+    """
+    if psutil is None or not path.exists():
+        return []
+
+    # Normalize without a trailing separator, then require an exact match or a
+    # separator boundary so ".worktrees/test-wt" does NOT match a sibling
+    # worktree such as ".worktrees/test-wt-other".
+    target = str(path).rstrip("\\/").lower()
+
+    locking_processes: list = []
+    for proc in psutil.process_iter(["pid", "name"]):
+        try:
+            cwd = proc.cwd()
+        except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+            continue
+        if not cwd:
+            continue
+        norm = str(cwd).rstrip("\\/").lower()
+        if norm == target or norm.startswith(target + "\\") or norm.startswith(target + "/"):
+            locking_processes.append(proc)
+
+    return locking_processes
+
+
+def _terminate_processes_with_confirmation(processes: list) -> bool:
+    """Terminate processes after user confirmation.
+
+    Lists the processes locking the worktree, asks for confirmation, then
+    terminates them via ``taskkill /F /T`` on Windows (psutil.terminate on
+    others).  A process that already exited between detection and termination
+    is treated as success -- the lock is gone either way.
+
+    Args:
+        processes: List of psutil.Process objects to terminate.
+
+    Returns:
+        ``True`` if the user confirmed and termination was attempted, ``False``
+        if the user declined or termination of a still-running process failed.
+    """
+    if not processes:
+        return True
+
+    print(f"\nFound {len(processes)} process(es) locking the worktree:", file=sys.stderr)
+    for proc in processes:
+        try:
+            pid = proc.pid
+            name = proc.name()
+            cwd = proc.cwd()
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            print(f"  - PID {proc.pid}: (access denied or already exited)", file=sys.stderr)
+            continue
+        print(f"  - PID {pid} ({name})", file=sys.stderr)
+        print(f"    cwd: {cwd}", file=sys.stderr)
+
+    print(
+        "\nThe worktree directory cannot be removed while these processes "
+        "are running.",
+        file=sys.stderr,
+    )
+
+    try:
+        response = input("Terminate these processes to continue? (y/N): ").strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        print("", file=sys.stderr)
+        return False
+    if response != "y":
+        print("Aborted by user.", file=sys.stderr)
+        return False
+
+    any_failure = False
+    for proc in processes:
+        try:
+            pid = proc.pid
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            # Process gone before we could terminate it -- lock released.
+            continue
+
+        if platform.system() == "Windows":
+            # /T kills the process tree (child shells, conhost, etc.).
+            result = subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(pid)],
+                capture_output=True,
+                text=True,
+            )
+            # taskkill returns 128 when the process no longer exists; treat
+            # that as success since the lock is already released.
+            if result.returncode in (0, 128):
+                print(f"  Terminated PID {pid}", file=sys.stderr)
+            else:
+                print(
+                    f"  Failed to terminate PID {pid}: {result.stderr.strip()}",
+                    file=sys.stderr,
+                )
+                any_failure = True
+        else:
+            try:
+                proc.terminate()
+                proc.wait(timeout=5)
+                print(f"  Terminated PID {pid}", file=sys.stderr)
+            except psutil.NoSuchProcess:
+                pass  # already gone -- success
+            except psutil.TimeoutExpired:
+                proc.kill()
+                print(f"  Killed PID {pid}", file=sys.stderr)
+            except psutil.AccessDenied as e:
+                print(f"  Failed to terminate PID {pid}: {e}", file=sys.stderr)
+                any_failure = True
+
+    if any_failure:
+        return False
+
+    # Give the OS a moment to release directory handles after termination so
+    # the immediate rmtree retry does not hit a stale WinError 32.
+    time.sleep(1)
+    return True
+
+
+def _force_remove_worktree(worktree_path: Path, base_path: Path) -> bool:
     """Force-remove a worktree directory and clean up git metadata.
 
     Falls back to shutil.rmtree when ``git worktree remove --force`` fails.
-    Handles permission errors via chmod retry.  After physical removal,
-    runs ``git worktree prune`` to clean stale metadata.
+    Handles permission errors via chmod retry.  On Windows, attempts to
+    identify and terminate processes locking the directory.  After physical
+    removal, runs ``git worktree prune`` to clean stale metadata.
 
     Args:
         worktree_path: The worktree directory to remove.
         base_path: The main project root directory.
 
-    Raises:
-        SystemExit: If forced removal fails (exit code 11).
+    Returns:
+        ``True`` if removal succeeded, ``False`` otherwise.
     """
     print(
         f"git worktree remove failed, force-removing {worktree_path}...",
         file=sys.stderr,
     )
-    try:
-        shutil.rmtree(worktree_path, onerror=_handle_rmtree_error)
-    except OSError as e:
-        _error(f"failed to force-remove worktree directory: {e}", 11)
 
+    # Try to find and terminate processes locking the path
+    locking_processes = _find_processes_locking_path(worktree_path)
+    if locking_processes:
+        terminated = _terminate_processes_with_confirmation(locking_processes)
+        if not terminated:
+            print(
+                "Failed to terminate locking processes. "
+                "Worktree directory will not be removed.",
+                file=sys.stderr,
+            )
+            return False
+
+    # Attempt removal with a short retry loop to tolerate transient locks:
+    # handles may be released a moment after a process is killed, and AV /
+    # indexer / Explorer can briefly hold the path.
+    for attempt in range(3):
+        try:
+            shutil.rmtree(worktree_path, onerror=_handle_rmtree_error)
+            break
+        except OSError as e:
+            if attempt < 2:
+                time.sleep(0.5)
+                continue
+            print(
+                f"failed to force-remove worktree directory: {e}",
+                file=sys.stderr,
+            )
+            return False
+
+    # Clean up git metadata
     subprocess.run(
         ["git", "worktree", "prune"],
         capture_output=True,
@@ -180,8 +350,10 @@ def _force_remove_worktree(worktree_path: Path, base_path: Path) -> None:
         cwd=base_path,
     )
 
+    return True
 
-def _git_worktree_remove(base_path: Path, worktree_path: Path) -> None:
+
+def _git_worktree_remove(base_path: Path, worktree_path: Path) -> bool:
     """Remove a git worktree via ``git worktree remove``.
 
     Tries without ``--force`` first, then retries with ``--force`` to
@@ -193,8 +365,8 @@ def _git_worktree_remove(base_path: Path, worktree_path: Path) -> None:
         base_path: The main project root directory.
         worktree_path: The worktree directory to remove.
 
-    Raises:
-        SystemExit: If all removal methods fail (exit code 11).
+    Returns:
+        ``True`` if removal succeeded, ``False`` otherwise.
     """
     for force in (False, True):
         args = ["git", "worktree", "remove"]
@@ -205,14 +377,14 @@ def _git_worktree_remove(base_path: Path, worktree_path: Path) -> None:
             args, capture_output=True, text=True, cwd=base_path
         )
         if result.returncode == 0:
-            return
+            return True
         if force:
             print(
                 f"warning: git worktree remove --force failed: {result.stderr.strip()}",
                 file=sys.stderr,
             )
 
-    _force_remove_worktree(worktree_path, base_path)
+    return _force_remove_worktree(worktree_path, base_path)
 
 
 def _collect_share_sources(base_path: Path, share: SharePatterns) -> list[Path]:
@@ -548,7 +720,14 @@ def cmd_finish(name: str, *, no_pull: bool = False) -> None:
         )
 
     print(f"removing .worktrees/{name}...", file=sys.stderr)
-    _git_worktree_remove(cwd, worktree_path)
+    removal_success = _git_worktree_remove(cwd, worktree_path)
+
+    if not removal_success:
+        print(
+            f"warning: failed to remove worktree directory '{name}'. "
+            "Continuing with branch deletion and finish commands.",
+            file=sys.stderr,
+        )
 
     if not no_pull:
         index_lock = cwd / ".git" / "index.lock"
