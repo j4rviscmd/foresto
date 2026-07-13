@@ -111,6 +111,7 @@ commands = ["npm install"]
 - `[start].share` — 非 git 管理ファイルを作業コピーにコピーするパターン
   - Basename パターン（`/` なし）: 任意の深さで名前にマッチ（例: `.env`、`node_modules`）
   - Path パターン（`/` あり）: プロジェクトルートからの相対パスにマッチ（例: `secrets/local.env`）
+  - シンボリックリンクはリンクとして保持してコピー（pnpm の `node_modules` 等の構造を維持）。Windows でシンボリックリンク作成権限がない場合は実体コピーにフォールバック + 警告
 - `[finish].commands` — 削除完了後に base ディレクトリで実行
 
 ファイルがない場合は何も実行されない。

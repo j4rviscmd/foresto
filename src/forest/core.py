@@ -442,14 +442,113 @@ def _collect_share_sources(base_path: Path, share: SharePatterns) -> list[Path]:
     return sources
 
 
+def _copy_content(src: Path, dst: Path) -> bool:
+    """Copy the *content* of *src* to *dst*, following any symbolic links.
+
+    Shared fallback for :func:`_copy_symlink` and :func:`_copy_dir` when a
+    link-preserving copy is not permitted by the platform.  Failures are
+    reported as warnings and do not terminate the share.
+
+    Args:
+        src: Source file or directory (may be a symbolic link).
+        dst: Destination path.
+
+    Returns:
+        ``True`` on success, ``False`` on failure.
+    """
+    try:
+        if src.is_dir():
+            shutil.copytree(src, dst, dirs_exist_ok=True)
+        else:
+            shutil.copy2(src, dst)
+        return True
+    except OSError as e:
+        print(
+            f"  warning: share copy failed for '{dst.name}': {e}",
+            file=sys.stderr,
+        )
+        return False
+
+
+def _copy_symlink(src: Path, dst: Path) -> bool:
+    """Copy *src* (a symbolic link) to *dst* as a symbolic link.
+
+    Preserves the link target verbatim, so relative links keep working as
+    long as the resolved path still exists from *dst*.  On platforms that
+    forbid creating symlinks without elevated privileges (notably Windows
+    without Developer Mode / admin rights), falls back to copying the link
+    target's content and emits a warning, so the share still succeeds.
+
+    Args:
+        src: An existing symbolic link.
+        dst: Destination path for the new symbolic link.
+
+    Returns:
+        ``True`` if the link (or fallback content copy) was created,
+        ``False`` if even the fallback failed.
+    """
+    try:
+        link_target = os.readlink(src)
+        # Caution: dst の種別で削除方法を切り分け。実ディレクトリは unlink 不可のため rmtree するが、
+        # シンボリックリンクに rmtree を使うとリンク先の実体が破壊される恐れがあるため
+        # not dst.is_symlink() で実ディレクトリのみに限定している（issue #9）。
+        if dst.is_dir() and not dst.is_symlink():
+            shutil.rmtree(dst)
+        elif dst.is_symlink() or dst.exists():
+            dst.unlink()
+        # Constraint: Windows の os.symlink は対象がディレクトリかを示す引数が必須。誤指定すると
+        # OS エラーになるため src.is_dir() で判定。非 Windows では無視される（issue #9、Python os.symlink 仕様）。
+        os.symlink(link_target, dst, target_is_directory=src.is_dir())
+        return True
+    except OSError as e:
+        print(
+            f"  warning: could not create symlink for '{dst.name}' "
+            f"(copying content instead): {e}",
+            file=sys.stderr,
+        )
+        # Note: Windows でシンボリックリンク作成権限がない場合の実体コピーへのフォールバック（issue #9）。
+        return _copy_content(src, dst)
+
+
+def _copy_dir(src: Path, dst: Path) -> bool:
+    """Copy directory *src* to *dst*, preserving inner symbolic links.
+
+    Uses :func:`shutil.copytree` with ``symlinks=True`` so that symbolic
+    links nested inside the tree are reproduced as links.  On platforms
+    that forbid symlink creation, retries with ``symlinks=False`` (content
+    copy) and emits a warning.
+
+    Args:
+        src: An existing directory (not a symlink itself).
+        dst: Destination directory path.
+
+    Returns:
+        ``True`` if the copy (preserving or fallback) succeeded,
+        ``False`` otherwise.
+    """
+    try:
+        shutil.copytree(src, dst, dirs_exist_ok=True, symlinks=True)
+        return True
+    except OSError as e:
+        print(
+            f"  warning: could not preserve symlinks in '{src.name}' "
+            f"(copying content instead): {e}",
+            file=sys.stderr,
+        )
+        return _copy_content(src, dst)
+
+
 def _share_files(
     base_path: Path, worktree_path: Path, share: SharePatterns
 ) -> None:
     """Copy non-git-managed files matching share patterns into the worktree.
 
-    Prefers ``rsync`` when available for faster, archive-mode copies.
-    Falls back to :mod:`shutil` otherwise.  Share copy failures are
-    treated as warnings and do not terminate the process.
+    Symbolic links in the share sources are preserved as links -- both when
+    a source *is* a symlink and when a directory contains nested symlinks
+    -- keeping structures such as pnpm-style ``node_modules`` intact across
+    platforms.  On platforms that forbid symlink creation, the affected
+    entry falls back to a content copy with a warning.  Share copy failures
+    are otherwise treated as warnings and do not terminate the process.
 
     Args:
         base_path: The main project root directory.
@@ -460,42 +559,23 @@ def _share_files(
     if not sources:
         return
 
-    use_rsync = shutil.which("rsync") is not None
-
     for src in sources:
         rel = src.relative_to(base_path)
         dst = worktree_path / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
-        is_dir = src.is_dir()
 
-        if use_rsync:
-            src_arg = f"{src}/" if is_dir else str(src)
-            dst_arg = f"{dst}/" if is_dir else str(dst)
-            result = subprocess.run(
-                ["rsync", "-a", src_arg, dst_arg],
-                capture_output=True,
-                text=True,
-            )
-            if result.returncode != 0:
-                print(
-                    f"  warning: share copy failed for {rel}: {result.stderr.strip()}",
-                    file=sys.stderr,
-                )
-                continue
+        # Why: is_symlink() を is_dir() より先に判定している。Path.is_dir() はリンクを辿るため、
+        # ディレクトリへのリンクも True になり、先に弾かないと _copy_dir 経由でリンクが実体化し
+        # issue #9 の「リンクとして保持」要件を満たせなくなる。
+        if src.is_symlink():
+            ok = _copy_symlink(src, dst)
+        elif src.is_dir():
+            ok = _copy_dir(src, dst)
         else:
-            try:
-                if is_dir:
-                    shutil.copytree(src, dst, dirs_exist_ok=True)
-                else:
-                    shutil.copy2(src, dst)
-            except OSError as e:
-                print(
-                    f"  warning: share copy failed for {rel}: {e}",
-                    file=sys.stderr,
-                )
-                continue
+            ok = _copy_content(src, dst)
 
-        print(f"  shared: {rel}", file=sys.stderr)
+        if ok:
+            print(f"  shared: {rel}", file=sys.stderr)
 
 
 def _has_unpushed_commits(worktree_path: Path) -> bool:
