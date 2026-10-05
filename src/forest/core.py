@@ -103,16 +103,21 @@ def _ensure_gitignore_entry(base_path: Path) -> None:
     entry = ".worktrees/"
 
     if gitignore.is_file():
-        content = gitignore.read_text()
+        # Why: .gitignoreは非ASCII UTF-8(コメント内のem-dash等)を含むことがあるが、Windowsでは
+        # 暗黙codecがロケール既定(日本語環境はcp932)になり、デコードがUnicodeDecodeErrorを
+        # 投げて`forest start`がクラッシュした(issue #27)
+        content = gitignore.read_text(encoding="utf-8")
         for line in content.splitlines():
             if line.strip() in (".worktrees", ".worktrees/"):
                 return
         if not content.endswith("\n"):
             content += "\n"
         content += entry + "\n"
-        gitignore.write_text(content)
+        # Why: 書き込みもUTF-8固定。ロケール既定のままだとcp932へ暗黙再エンコードされ、
+        # gitがUTF-8として扱うバイト列が壊れる(issue #27)
+        gitignore.write_text(content, encoding="utf-8")
     else:
-        gitignore.write_text(entry + "\n")
+        gitignore.write_text(entry + "\n", encoding="utf-8")
 
     print(f"added '{entry}' to .gitignore", file=sys.stderr)
 
@@ -739,13 +744,16 @@ def cmd_start(base_path_str: str, name: str) -> str:
 
     toml_path = worktree_path / ".forest.toml"
     if not toml_path.exists():
+        # Why: .gitignore修正(issue #27)と同じ方針で、ユーザープロジェクトファイルへの書き込みは
+        # UTF-8を明示する。テンプレートは現在ASCII-onlyだが、ロケール非依存を保つ
         toml_path.write_text(
             "[start]\n"
             '# commands = ["npm install"]\n'
             '# share = [".env", "node_modules"]\n'
             "\n"
             "[finish]\n"
-            '# commands = ["npm install"]\n'
+            '# commands = ["npm install"]\n',
+            encoding="utf-8",
         )
         print("created .forest.toml", file=sys.stderr)
 
