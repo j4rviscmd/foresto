@@ -69,7 +69,7 @@ forest finish quick-silver-moon
 ```
 
 実行後:
-- 未プッシュのコミットがある場合は警告して停止する
+- 未プッシュのコミットがある場合は警告して停止する(squashマージでリモースブランチが削除済みの場合、`gh pr view`でMERGEDかつマージ時点のHEADと一致すれば続行する)
 - `git worktree remove` で作業ディレクトリが削除される
 - 現在のブランチで `git pull` が自動実行される
 - local ブランチが自動削除される

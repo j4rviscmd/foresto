@@ -13,6 +13,7 @@ Public API:
 """
 
 import fnmatch
+import json
 import os
 import platform
 import re
@@ -586,6 +587,10 @@ def _share_files(
 def _has_unpushed_commits(worktree_path: Path) -> bool:
     """Check whether the worktree has commits not pushed to any remote.
 
+    A branch whose pull request was squash-merged counts as pushed: the
+    merge creates a different commit on the base branch and the PR branch
+    is typically auto-deleted, so no remote branch ever contains HEAD.
+
     Args:
         worktree_path: The worktree directory to check.
 
@@ -613,7 +618,58 @@ def _has_unpushed_commits(worktree_path: Path) -> bool:
         text=True,
         cwd=worktree_path,
     )
-    return not bool(remote_branches.stdout.strip())
+    if remote_branches.stdout.strip():
+        return False
+
+    # Why: squashマージ後の自動削除でリモースブランチが消えると、HEADを含む
+    # リモートrefが存在しなくなりgitだけではマージ済みと証明できない。
+    # ghでPR状態を確認し、MERGEDかつマージ時点のHEAD SHAが一致する場合のみ
+    # ガードを解除する(マージ後の追加コミットは保護対象のまま)。
+    # ghなし・非GitHub・未マージは従来どおりunpushed扱いのまま保護する。
+    branch = subprocess.run(
+        ["git", "rev-parse", "--abbrev-ref", "HEAD"],
+        capture_output=True,
+        text=True,
+        cwd=worktree_path,
+    )
+    head = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        capture_output=True,
+        text=True,
+        cwd=worktree_path,
+    )
+    pr = None
+    if branch.returncode == 0 and head.returncode == 0:
+        pr = subprocess.run(
+            [
+                "gh",
+                "pr",
+                "view",
+                branch.stdout.strip(),
+                "--json",
+                "state,headRefOid",
+            ],
+            capture_output=True,
+            text=True,
+            cwd=worktree_path,
+        )
+    if pr is not None and pr.returncode == 0:
+        try:
+            merged = json.loads(pr.stdout)
+        except ValueError:
+            merged = {}
+        if (
+            merged.get("state") == "MERGED"
+            and merged.get("headRefOid") == head.stdout.strip()
+        ):
+            print(
+                f"note: PR for branch '{branch.stdout.strip()}' is merged, "
+                "continuing finish",
+                file=sys.stderr,
+            )
+            return False
+
+    return True
 
 
 def _resolve_branch_name(name: str, cwd: Path) -> str | None:
