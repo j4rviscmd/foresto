@@ -1,0 +1,53 @@
+# CodeQL static analysis for code-level vulnerability patterns.
+# Advanced setup so the Actions workflows are analyzed alongside Python.
+name: CodeQL
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    # A merged release-please PR only bumps version fields, so skip
+    # re-analyzing identical code.
+    paths-ignore:
+      - .release-please-manifest.json
+      - pyproject.toml
+      - uv.lock
+  # Weekly: catch newly published CodeQL queries between pushes.
+  schedule:
+    - cron: '34 5 * * 1' # Monday 14:34 JST
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    if: github.head_ref != 'release-please--branches--main'
+    permissions:
+      security-events: write
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [python, actions]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        with:
+          category: /language:${{ matrix.language }}
