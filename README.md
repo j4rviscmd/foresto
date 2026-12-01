@@ -1,5 +1,10 @@
 # foresto
 
+[![CI](https://github.com/j4rviscmd/foresto/actions/workflows/ci.yml/badge.svg)](https://github.com/j4rviscmd/foresto/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/foresto)](https://pypi.org/project/foresto/)
+[![Python](https://img.shields.io/pypi/pyversions/foresto)](https://pypi.org/project/foresto/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/j4rviscmd/foresto/blob/main/LICENSE)
+
 A CLI tool that creates isolated working copies of a project for parallel AI-assisted development.
 
 `foresto start` checks out git-tracked files with `git worktree add` and copies non-git files (`.env`, `node_modules`, etc.) declared in the `share` setting of `.foresto.toml`. Each copy is registered as a git worktree, so you can switch between them with tools like `lazygit`.
