@@ -21,3 +21,5 @@ Releases are automated by [release-please](https://github.com/googleapis/release
 
 1. Register the pending publisher on PyPI once: repository `j4rviscmd/foresto`, workflow `release.yml`, environment `pypi`.
 2. Merge the release pull request. release-please tags the commit and creates the GitHub release, then the workflow builds the package and publishes it to PyPI with Trusted Publishing. No API token is needed.
+
+Until the first release is published, `release-please-config.json` pins the version to `1.0.0` with `release-as`. Remove that key right after the first release; otherwise the next release would be pinned to `1.0.0` again.
