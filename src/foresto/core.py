@@ -1,10 +1,10 @@
-"""Core business logic for the forest CLI tool.
+"""Core business logic for the foresto CLI tool.
 
 Provides functions to create, list, and remove git-worktree-backed working
 copies used for parallel AI-assisted development.  Each worktree is created
 via ``git worktree add`` and may include non-git-managed files (e.g.
 ``.env``, ``node_modules``) shared from the main project via the
-``[start].share`` configuration in ``.forest.toml``.
+``[start].share`` configuration in ``.foresto.toml``.
 
 Public API:
     - :func:`cmd_start`  -- create a new worktree and share files.
@@ -106,7 +106,7 @@ def _ensure_gitignore_entry(base_path: Path) -> None:
     if gitignore.is_file():
         # Why: .gitignoreは非ASCII UTF-8(コメント内のem-dash等)を含むことがあるが、Windowsでは
         # 暗黙codecがロケール既定(日本語環境はcp932)になり、デコードがUnicodeDecodeErrorを
-        # 投げて`forest start`がクラッシュした(issue #27)
+        # 投げて`foresto start`がクラッシュした(issue #27)
         content = gitignore.read_text(encoding="utf-8")
         for line in content.splitlines():
             if line.strip() in (".worktrees", ".worktrees/"):
@@ -142,6 +142,7 @@ def _git_worktree_add(base_path: Path, worktree_path: Path, name: str) -> None:
         capture_output=True,
         text=True,
         cwd=base_path,
+        check=False,
     )
     if result.returncode != 0:
         _error(f"git worktree add failed: {result.stderr.strip()}", 4)
@@ -200,7 +201,7 @@ def _find_processes_locking_path(path: Path) -> list:
         if not cwd:
             continue
         norm = str(cwd).rstrip("\\/").lower()
-        if norm == target or norm.startswith(target + "\\") or norm.startswith(target + "/"):
+        if norm == target or norm.startswith((target + "\\", target + "/")):
             locking_processes.append(proc)
 
     return locking_processes
@@ -224,28 +225,34 @@ def _terminate_processes_with_confirmation(processes: list) -> bool:
     if not processes:
         return True
 
-    print(f"\nFound {len(processes)} process(es) locking the worktree:", file=sys.stderr)
+    print(
+        f"\nFound {len(processes)} process(es) locking the worktree:", file=sys.stderr
+    )
     for proc in processes:
         try:
             pid = proc.pid
             name = proc.name()
             cwd = proc.cwd()
         except (psutil.NoSuchProcess, psutil.AccessDenied):
-            print(f"  - PID {proc.pid}: (access denied or already exited)", file=sys.stderr)
+            print(
+                f"  - PID {proc.pid}: (access denied or already exited)",
+                file=sys.stderr,
+            )
             continue
         print(f"  - PID {pid} ({name})", file=sys.stderr)
         print(f"    cwd: {cwd}", file=sys.stderr)
 
     print(
-        "\nThe worktree directory cannot be removed while these processes "
-        "are running.",
+        "\nThe worktree directory cannot be removed while these processes are running.",
         file=sys.stderr,
     )
 
     try:
-        response = input("Terminate these processes to continue? (y/N): ").strip().lower()
+        response = (
+            input("Terminate these processes to continue? (y/N): ").strip().lower()
+        )
     except (EOFError, KeyboardInterrupt):
-        print("", file=sys.stderr)
+        print(file=sys.stderr)
         return False
     if response != "y":
         print("Aborted by user.", file=sys.stderr)
@@ -265,6 +272,7 @@ def _terminate_processes_with_confirmation(processes: list) -> bool:
                 ["taskkill", "/F", "/T", "/PID", str(pid)],
                 capture_output=True,
                 text=True,
+                check=False,
             )
             # taskkill returns 128 when the process no longer exists; treat
             # that as success since the lock is already released.
@@ -354,6 +362,7 @@ def _force_remove_worktree(worktree_path: Path, base_path: Path) -> bool:
         capture_output=True,
         text=True,
         cwd=base_path,
+        check=False,
     )
 
     return True
@@ -380,7 +389,7 @@ def _git_worktree_remove(base_path: Path, worktree_path: Path) -> bool:
             args.append("--force")
         args.append(str(worktree_path))
         result = subprocess.run(
-            args, capture_output=True, text=True, cwd=base_path
+            args, capture_output=True, text=True, cwd=base_path, check=False
         )
         if result.returncode == 0:
             return True
@@ -544,9 +553,7 @@ def _copy_dir(src: Path, dst: Path) -> bool:
         return _copy_content(src, dst)
 
 
-def _share_files(
-    base_path: Path, worktree_path: Path, share: SharePatterns
-) -> None:
+def _share_files(base_path: Path, worktree_path: Path, share: SharePatterns) -> None:
     """Copy non-git-managed files matching share patterns into the worktree.
 
     Symbolic links in the share sources are preserved as links -- both when
@@ -602,6 +609,7 @@ def _has_unpushed_commits(worktree_path: Path) -> bool:
         capture_output=True,
         text=True,
         cwd=worktree_path,
+        check=False,
     )
     if upstream.returncode == 0:
         count = subprocess.run(
@@ -609,6 +617,7 @@ def _has_unpushed_commits(worktree_path: Path) -> bool:
             capture_output=True,
             text=True,
             cwd=worktree_path,
+            check=False,
         )
         return count.returncode == 0 and int(count.stdout.strip()) > 0
 
@@ -617,6 +626,7 @@ def _has_unpushed_commits(worktree_path: Path) -> bool:
         capture_output=True,
         text=True,
         cwd=worktree_path,
+        check=False,
     )
     if remote_branches.stdout.strip():
         return False
@@ -631,12 +641,14 @@ def _has_unpushed_commits(worktree_path: Path) -> bool:
         capture_output=True,
         text=True,
         cwd=worktree_path,
+        check=False,
     )
     head = subprocess.run(
         ["git", "rev-parse", "HEAD"],
         capture_output=True,
         text=True,
         cwd=worktree_path,
+        check=False,
     )
     pr = None
     if branch.returncode == 0 and head.returncode == 0:
@@ -652,6 +664,7 @@ def _has_unpushed_commits(worktree_path: Path) -> bool:
             capture_output=True,
             text=True,
             cwd=worktree_path,
+            check=False,
         )
     if pr is not None and pr.returncode == 0:
         try:
@@ -686,13 +699,12 @@ def _resolve_branch_name(name: str, cwd: Path) -> str | None:
         capture_output=True,
         text=True,
         cwd=cwd,
+        check=False,
     )
     if result.returncode != 0:
         return name
 
-    branches = [
-        line.strip() for line in result.stdout.splitlines() if line.strip()
-    ]
+    branches = [line.strip() for line in result.stdout.splitlines() if line.strip()]
 
     if name in branches:
         return name
@@ -729,6 +741,7 @@ def _delete_branch(name: str, cwd: Path) -> None:
         capture_output=True,
         text=True,
         cwd=cwd,
+        check=False,
     )
     if result.returncode == 0:
         print(f"deleted branch '{name}'", file=sys.stderr)
@@ -755,11 +768,9 @@ def _run_commands(commands: list[str], cwd: Path, error_code: int = 5) -> None:
     """
     for cmd in commands:
         print(f"  running: {cmd}", file=sys.stderr)
-        result = subprocess.run(cmd, shell=True, cwd=cwd)
+        result = subprocess.run(cmd, shell=True, cwd=cwd, check=False)
         if result.returncode != 0:
-            _error(
-                f"command failed (exit {result.returncode}): {cmd}", error_code
-            )
+            _error(f"command failed (exit {result.returncode}): {cmd}", error_code)
 
 
 def cmd_start(base_path_str: str, name: str) -> str:
@@ -798,7 +809,7 @@ def cmd_start(base_path_str: str, name: str) -> str:
 
     _ensure_gitignore_entry(worktree_path)
 
-    toml_path = worktree_path / ".forest.toml"
+    toml_path = worktree_path / ".foresto.toml"
     if not toml_path.exists():
         # Why: .gitignore修正(issue #27)と同じ方針で、ユーザープロジェクトファイルへの書き込みは
         # UTF-8を明示する。テンプレートは現在ASCII-onlyだが、ロケール非依存を保つ
@@ -811,7 +822,7 @@ def cmd_start(base_path_str: str, name: str) -> str:
             '# commands = ["npm install"]\n',
             encoding="utf-8",
         )
-        print("created .forest.toml", file=sys.stderr)
+        print("created .foresto.toml", file=sys.stderr)
 
     if config.start.share.patterns:
         print("sharing non-git files...", file=sys.stderr)
@@ -881,7 +892,7 @@ def cmd_finish(name: str, *, no_pull: bool = False) -> None:
 
         print("running: git pull", file=sys.stderr)
         result = subprocess.run(
-            ["git", "pull"], cwd=cwd, capture_output=True, text=True
+            ["git", "pull"], cwd=cwd, capture_output=True, text=True, check=False
         )
         if result.returncode != 0:
             _error(f"git pull failed: {result.stderr.strip()}", 10)
@@ -914,6 +925,4 @@ def cmd_list() -> list[str]:
     worktrees_dir = Path.cwd() / ".worktrees"
     if not worktrees_dir.is_dir():
         return []
-    return sorted(
-        entry.name for entry in worktrees_dir.iterdir() if entry.is_dir()
-    )
+    return sorted(entry.name for entry in worktrees_dir.iterdir() if entry.is_dir())

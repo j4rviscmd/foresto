@@ -1,12 +1,12 @@
 import sys
+import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
-import tomllib
 
 
 def _config_error(msg: str) -> None:
     """Report a configuration error and exit."""
-    print(f"error: .forest.toml: {msg}", file=sys.stderr)
+    print(f"error: .foresto.toml: {msg}", file=sys.stderr)
     sys.exit(13)
 
 
@@ -91,7 +91,7 @@ class StepConfig:
 
 @dataclass
 class Config:
-    """Top-level configuration loaded from ``.forest.toml``.
+    """Top-level configuration loaded from ``.foresto.toml``.
 
     Attributes:
         start: Configuration applied when creating a new worktree.
@@ -103,9 +103,9 @@ class Config:
 
 
 def load_config(base_path: Path) -> Config:
-    """Load project configuration from ``.forest.toml``.
+    """Load project configuration from ``.foresto.toml``.
 
-    Reads the TOML file at ``base_path / .forest.toml`` and returns a
+    Reads the TOML file at ``base_path / .foresto.toml`` and returns a
     validated :class:`Config` object.  If the file does not exist, returns
     a default (empty) configuration.
 
@@ -115,7 +115,7 @@ def load_config(base_path: Path) -> Config:
     Returns:
         Parsed configuration, or defaults when the file is absent.
     """
-    config_path = base_path / ".forest.toml"
+    config_path = base_path / ".foresto.toml"
     if not config_path.is_file():
         return Config()
     with open(config_path, "rb") as f:

@@ -1,12 +1,11 @@
 import argparse
-import sys
 from importlib.metadata import version
 
-from .core import cmd_start, cmd_finish, cmd_list
+from .core import cmd_finish, cmd_list, cmd_start
 
 
 def build_parser() -> argparse.ArgumentParser:
-    """Build and return the CLI argument parser for ``forest``.
+    """Build and return the CLI argument parser for ``foresto``.
 
     Defines three subcommands:
 
@@ -17,8 +16,10 @@ def build_parser() -> argparse.ArgumentParser:
     Returns:
         The configured :class:`argparse.ArgumentParser` instance.
     """
-    parser = argparse.ArgumentParser(prog="forest")
-    parser.add_argument("--version", action="version", version=f"%(prog)s {version('forest')}")
+    parser = argparse.ArgumentParser(prog="foresto")
+    parser.add_argument(
+        "--version", action="version", version=f"%(prog)s {version('foresto')}"
+    )
     sub = parser.add_subparsers(dest="command")
 
     p_start = sub.add_parser("start", help="create an isolated working copy")
@@ -26,8 +27,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_start.add_argument("name", help="kebab-case identifier (e.g. quick-silver-moon)")
 
     p_finish = sub.add_parser("finish", help="remove a working copy")
-    p_finish.add_argument("name", help="kebab-case identifier of the worktree to remove")
-    p_finish.add_argument("--no-pull", action="store_true", help="skip automatic git pull")
+    p_finish.add_argument(
+        "name", help="kebab-case identifier of the worktree to remove"
+    )
+    p_finish.add_argument(
+        "--no-pull", action="store_true", help="skip automatic git pull"
+    )
 
     sub.add_parser("list", help="list active worktrees")
 
@@ -35,7 +40,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main() -> int:
-    """Entry point for the ``forest`` CLI.
+    """Entry point for the ``foresto`` CLI.
 
     Parses command-line arguments and dispatches to the appropriate
     :mod:`core` command function.  Prints help text and returns ``1``

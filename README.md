@@ -1,102 +1,99 @@
-# forest
+# foresto
 
-AIエージェントでの並行開発時に、プロジェクトの独立した作業コピーを作成するCLIツール。
+A CLI tool that creates isolated working copies of a project for parallel AI-assisted development.
 
-`git worktree add` で git 管理ファイルをチェックアウトし、`.forest.toml` の `share` 設定で非 git 管理ファイル（`.env`、`node_modules` など）をコピーする。依存関係による構築エラーを減らしつつ、並行作業が可能。作業コピーは git worktree として登録されるため、`lazygit` などで切り替えが可能。
+`foresto start` checks out git-tracked files with `git worktree add` and copies non-git files (`.env`, `node_modules`, etc.) declared in the `share` setting of `.foresto.toml`. Each copy is registered as a git worktree, so you can switch between them with tools like `lazygit`.
 
-## インストール
+## Installation
 
 ```bash
-# uv（推奨）
-uv tool install -e .
+# uv (recommended)
+uv tool install foresto
 
 # pip
-pip install -e .
+pip install foresto
+
+# straight from GitHub
+uv tool install git+https://github.com/j4rviscmd/foresto
 ```
 
-## 使い方
+## Usage
 
-### サマリ
+| Command | Purpose | Example |
+| --- | --- | --- |
+| `foresto --version` | Show version | `foresto --version` |
+| `foresto start <base_path> <name>` | Create a working copy | `foresto start ./my-app quick-silver-moon` |
+| `foresto finish <name>` | Remove a working copy | `foresto finish quick-silver-moon` |
+| `foresto list` | List working copies | Run from the base directory |
 
-|             コマンド              |      用途      |                  実行例                   |
-| --------------------------------- | -------------- | ----------------------------------------- |
-| `forest --version`                | バージョン確認 | `forest --version`                        |
-| `forest start <base_path> <name>` | 作業コピー作成 | `forest start ./my-app quick-silver-moon` |
-| `forest finish <name>`            | 作業コピー削除 | `forest finish quick-silver-moon`         |
-| `forest list`                     | 作業コピー一覧 | baseディレクトリから実行                  |
-
-### バージョン確認
+### Create a working copy
 
 ```bash
-forest --version
+foresto start <base_path> <name>
 ```
 
-### 作業コピーの作成
+- `base_path` — path to the source project (absolute or relative)
+- `name` — identifier in kebab-case (e.g. `quick-silver-moon`)
+
+Example:
 
 ```bash
-forest start <base_path> <name>
+foresto start ./my-app quick-silver-moon
+# -> .worktrees/quick-silver-moon
 ```
 
-- `base_path` — コピー元のプロジェクトパス（絶対・相対どちらも可）
-- `name` — 識別名（kebab-case。例: `quick-silver-moon`）
+After running:
 
-例:
+- git-tracked files are checked out with `git worktree add`
+- non-git files listed in `[start].share` of `.foresto.toml` are copied
+- a git branch named `name` is created in the working copy
+- the relative path is printed to stdout (so callers can capture it)
+
+### Remove a working copy
 
 ```bash
-forest start ./my-app quick-silver-moon
-# → .worktrees/quick-silver-moon
+foresto finish <name>
 ```
 
-実行後:
-- `git worktree add` で git 管理ファイルがチェックアウトされる
-- `.forest.toml` の `[start].share` に定義された非 git 管理ファイルがコピーされる
-- 作業コピー内で `name` を名前とする git ブランチが自動作成される
-- stdout に相対パスが出力される（呼び出し元でキャプチャ可能）
+Run from the base project directory.
 
-### 作業コピーの削除
-
-```bash
-forest finish <name>
-```
-
-base プロジェクトのディレクトリから実行。
-
-例:
+Example:
 
 ```bash
 cd my-app
-forest finish quick-silver-moon
+foresto finish quick-silver-moon
 ```
 
-実行後:
-- 未プッシュのコミットがある場合は警告して停止する(squashマージでリモースブランチが削除済みの場合、`gh pr view`でMERGEDかつマージ時点のHEADと一致すれば続行する)
-- `git worktree remove` で作業ディレクトリが削除される
-- 現在のブランチで `git pull` が自動実行される
-- local ブランチが自動削除される
-- `.forest.toml` の finish コマンドが base ディレクトリで実行される
+After running:
 
-`--no-pull` オプションで `git pull` をスキップ可能:
+- Stops with a warning if unpushed commits exist. When the remote branch was deleted after a squash merge, `gh pr view` is consulted and the command proceeds only if the PR is MERGED and the head SHA at merge time matches the local HEAD.
+- The working directory is removed with `git worktree remove`
+- `git pull` runs on the current branch
+- The local branch is deleted
+- The `finish` commands in `.foresto.toml` run in the base directory
+
+Use `--no-pull` to skip `git pull`:
 
 ```bash
-forest finish --no-pull quick-silver-moon
+foresto finish --no-pull quick-silver-moon
 ```
 
-### 作業コピーの一覧
+### List working copies
 
 ```bash
-forest list
+foresto list
 ```
 
-base プロジェクトのディレクトリから実行。
+Run from the base project directory.
 
-## 設定
+## Configuration
 
-`.forest.toml` をプロジェクトルートに配置。コマンドによって探索先が異なる。
+Place `.foresto.toml` in the project root. The lookup location depends on the command.
 
-|    コマンド     |           探索先           |                   説明                   |
-| --------------- | -------------------------- | ---------------------------------------- |
-| `forest start`  | `{base_path}/.forest.toml` | ユーザーが指定したプロジェクトパス直下   |
-| `forest finish` | `{cwd}/.forest.toml`       | コマンド実行時のカレントディレクトリ直下 |
+| Command | Lookup location | Description |
+| --- | --- | --- |
+| `foresto start` | `{base_path}/.foresto.toml` | Directly under the project path you passed |
+| `foresto finish` | `{cwd}/.foresto.toml` | Directly under the current directory |
 
 ```toml
 [start]
@@ -107,50 +104,46 @@ share = [".env", "node_modules"]
 commands = ["npm install"]
 ```
 
-- `[start].commands` — worktree 作成後に作業コピー内で実行
-- `[start].share` — 非 git 管理ファイルを作業コピーにコピーするパターン
-  - Basename パターン（`/` なし）: 任意の深さで名前にマッチ（例: `.env`、`node_modules`）
-  - Path パターン（`/` あり）: プロジェクトルートからの相対パスにマッチ（例: `secrets/local.env`）
-  - シンボリックリンクはリンクとして保持してコピー（pnpm の `node_modules` 等の構造を維持）。Windows でシンボリックリンク作成権限がない場合は実体コピーにフォールバック + 警告
-- `[finish].commands` — 削除完了後に base ディレクトリで実行
+- `[start].commands` — run inside the working copy after the worktree is created
+- `[start].share` — patterns of non-git files to copy into the working copy
+  - Basename pattern (no `/`): matches by name at any depth (e.g. `.env`, `node_modules`)
+  - Path pattern (contains `/`): matches a path relative to the project root (e.g. `secrets/local.env`)
+  - Symbolic links are preserved as links (keeps structures like pnpm's `node_modules`). On Windows, falls back to a real copy with a warning when symlink creation is not permitted
+- `[finish].commands` — run in the base directory after removal
 
-ファイルがない場合は何も実行されない。
+If the file does not exist, nothing is run.
 
-## 典型的なワークフロー
+## Typical workflow
 
 ```text
-1. forest start ./my-app add-auth-feature
+1. foresto start ./my-app add-auth-feature
 2. cd .worktrees/add-auth-feature
-   （add-auth-feature ブランチが自動作成済み）
-3. （作業・コミット・プッシュ・PR作成・マージ）
+   (the add-auth-feature branch is already created)
+3. (work, commit, push, open a PR, merge)
 4. cd ../..
-5. forest finish add-auth-feature
-   → git pull が自動実行され、マージ済みの変更が base に反映される
-   → local ブランチが自動削除される
+5. foresto finish add-auth-feature
+   -> git pull runs and the merged changes land in the base
+   -> the local branch is deleted
 ```
 
-## 終了コード
+## Exit codes
 
-| コード |                                意味                                 |
-| ------ | ------------------------------------------------------------------- |
-| 0      | 成功                                                                |
-| 1      | base_path が存在しない                                              |
-| 2      | name が kebab-case ではない                                         |
-| 3      | worktree が既に存在する                                             |
-| 4      | git worktree の作成に失敗                                           |
-| 5      | start コマンドの実行に失敗                                          |
-| 6      | .worktrees/ が見つからない（base ディレクトリ以外で finish を実行） |
-| 7      | worktree が見つからない                                             |
-| 8      | finish コマンドの実行に失敗                                         |
-| 10     | git pull の実行に失敗                                               |
-| 11     | git worktree の削除に失敗                                           |
-| 12     | 未プッシュのコミットが検出された（finish 時）                       |
-| 13     | .forest.toml の share パターンが不正                                |
+| Code | Meaning |
+| --- | --- |
+| 0 | Success |
+| 1 | `base_path` does not exist, or no subcommand was given |
+| 2 | `name` is not kebab-case |
+| 3 | The worktree already exists |
+| 4 | `git worktree add` failed |
+| 5 | A start command failed |
+| 6 | `.worktrees/` not found (finish was run outside the base directory) |
+| 7 | The worktree was not found |
+| 8 | A finish command failed |
+| 10 | `git pull` failed |
+| 11 | `git worktree remove` failed |
+| 12 | Unpushed commits were detected (during finish) |
+| 13 | Invalid `share` pattern in `.foresto.toml` |
 
-## ライセンス
+## License
 
 MIT
-
-## Rust 移植
-
-Python プロトタイプで要件を確認した後、Rust に移植予定。
