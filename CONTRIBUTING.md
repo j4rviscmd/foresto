@@ -1,0 +1,23 @@
+# Contributing
+
+## Development
+
+```bash
+uv sync
+uv run foresto --version
+uv build
+```
+
+## Pull Requests
+
+- Keep each PR to a single change.
+- Use [Conventional Commits](https://www.conventionalcommits.org/) for the title, e.g. `fix: ...` or `feat: ...`. release-please derives the next version from them (`feat` bumps the minor, `fix` the patch, `!` or a `BREAKING CHANGE:` footer the major), so do not bump `version` by hand.
+- Update `README.md` when user-facing behavior changes.
+- Confirm `uv build` succeeds and `uv run foresto --version` prints the version in `pyproject.toml` before requesting a review.
+
+## Releasing
+
+Releases are automated by [release-please](https://github.com/googleapis/release-please) through the `release.yml` workflow. Every push to `main` opens or updates a `chore(main): release X.Y.Z` pull request that updates `pyproject.toml`, `uv.lock` and `.release-please-manifest.json`.
+
+1. Register the pending publisher on PyPI once: repository `j4rviscmd/foresto`, workflow `release.yml`, environment `pypi`.
+2. Merge the release pull request. release-please tags the commit and creates the GitHub release, then the workflow builds the package and publishes it to PyPI with Trusted Publishing. No API token is needed.
