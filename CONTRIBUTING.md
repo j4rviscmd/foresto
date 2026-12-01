@@ -8,6 +8,14 @@ uv run foresto --version
 uv build
 ```
 
+Activate the git hooks once per clone (uv has no `prepare` script equivalent):
+
+```bash
+git config core.hooksPath .githooks
+```
+
+`pre-push` rejects any direct push to `main` (create, update, or delete) — `main` accepts PR merges only. The server-side `Main Branch Protection` ruleset enforces the same and requires one approving review, so the repository owner merges with `gh pr merge --squash --admin`.
+
 ## Pull Requests
 
 - Keep each PR to a single change.
