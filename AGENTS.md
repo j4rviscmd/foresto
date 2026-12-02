@@ -12,6 +12,7 @@ Guidance for coding agents. Human-facing detail lives in [CONTRIBUTING.md](CONTR
 - `src/foresto/core.py` — all behavior. Every failure path goes through `_error(msg, code)`: `error: <msg>` on stderr, process exits with the documented code.
 - `src/foresto/config.py` — `.foresto.toml` loading (`load_config`, `Config`, `StepConfig`, `SharePatterns`); invalid configuration exits with `13`.
 - `.github/workflows/` — CI/CD (see below).
+- `site/` — project website: a static Astro page. `npm run build` inside it writes `site/dist/`.
 - `.githooks/pre-push` — rejects any direct push to `main`.
 
 ## Commands
@@ -22,6 +23,7 @@ uv run foresto --version             # must print the version in pyproject.toml
 uv run ruff check .                  # lint
 uv run ruff format --check .         # format
 uv build                             # sdist + wheel
+cd site && npm ci && npm run build   # build the website
 git config core.hooksPath .githooks  # once per clone
 ```
 
@@ -31,7 +33,7 @@ There is no test suite; CI is the only automated gate and runs the same checks a
 
 ## CI/CD
 
-All workflows live in `.github/workflows/` and run on `ubuntu-latest` only. Dependabot opens monthly update PRs for GitHub Actions and Python dependencies.
+All workflows live in `.github/workflows/` and run on `ubuntu-latest` only. Dependabot opens monthly update PRs for GitHub Actions, Python dependencies and the npm dependencies under `site/`.
 
 | Workflow | Runs on | Purpose |
 | --- | --- | --- |
@@ -40,6 +42,7 @@ All workflows live in `.github/workflows/` and run on `ubuntu-latest` only. Depe
 | `gitleaks.yml` | PR, push to `main`, daily | Secret scan of the pushed range (full history on schedule); fails the PR and comments when it finds a leak |
 | `release.yml` | push to `main` | release-please release PR and PyPI publish (see Releases) |
 | `add-to-project.yml` | issue opened | Adds the issue to the project board |
+| `pages.yml` | PR and push to `main` touching `site/` or this workflow, manual | Builds `site/` with Astro and deploys it to GitHub Pages. Pull requests only build. |
 
 CodeQL and gitleaks are skipped on the `release-please--branches--main` branch.
 
@@ -71,3 +74,4 @@ Fully automated by release-please. Never tag, create a GitHub release, or edit t
 - stdout is a machine-readable contract: `start` prints only the worktree path, `list` only names. Everything else, including progress, goes to stderr.
 - Windows, macOS and Linux are all supported, but CI runs Linux only. `core.py` imports `psutil` optionally and has Windows-only paths (symlink fallback, locked-file detection) that no workflow exercises — keep them intact.
 - Keep the runtime dependency list at `psutil`; prefer the standard library for anything new. Run `uv lock` after touching dependencies (CI syncs with `--locked`).
+- Keep `site/` in step with `README.md` when commands, options or configuration keys change.

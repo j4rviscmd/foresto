@@ -8,6 +8,8 @@ uv run foresto --version
 uv build
 ```
 
+The website under `site/` is an Astro site. Preview it locally with `cd site && npm ci && npm run dev`.
+
 Activate the git hooks once per clone (uv has no `prepare` script equivalent):
 
 ```bash
@@ -22,6 +24,7 @@ git config core.hooksPath .githooks
 - Use [Conventional Commits](https://www.conventionalcommits.org/) for the title, e.g. `fix: ...` or `feat: ...`. release-please derives the next version from them (`feat` bumps the minor, `fix` the patch, `!` or a `BREAKING CHANGE:` footer the major), so do not bump `version` by hand.
 - Update `README.md` when user-facing behavior changes.
 - Confirm `uv build` succeeds and `uv run foresto --version` prints the version in `pyproject.toml` before requesting a review.
+- When `site/` changes, `cd site && npm ci && npm run build` succeeds (Node 24 or later).
 
 ## Releasing
 
