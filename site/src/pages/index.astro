@@ -1,0 +1,161 @@
+---
+import CopyButton from '../components/CopyButton.astro';
+import BaseLayout from '../layouts/BaseLayout.astro';
+---
+
+<BaseLayout
+  title="foresto | Git worktree CLI for parallel AI coding agents"
+  description="foresto creates isolated git worktree copies of your project for parallel AI coding agents, copies ignored files like .env into each copy, and removes the copy safely after merge."
+>
+<section class="hero">
+    <p class="eyebrow">Git worktree CLI · Python 3.11+ · MIT</p>
+    <h1>Parallel AI agents, one git worktree each.</h1>
+    <p class="lede">
+      foresto runs <code>git worktree add</code> for you, copies the files git ignores{' '}
+      <span class="nb">(e.g. <code>.env</code>, <code>node_modules</code>)</span> into the new copy, and removes the copy
+      safely once the work is merged. Three commands: <code>start</code>, <code>finish</code>, <code>list</code>.
+    </p>
+    <div class="install">
+      <span class="ps">$</span>uv tool install foresto
+      <CopyButton command="uv tool install foresto" />
+    </div>
+    <p class="alt">or <code>pip install foresto</code></p>
+    <div class="btns">
+      <a class="btn pri" href="#quick-start">Get started</a>
+      <a class="btn sec" href="https://github.com/j4rviscmd/foresto">View on GitHub</a>
+    </div>
+  </section>
+
+  <section id="commands" class="section">
+    <h2>Three commands</h2>
+    <p class="section-lede">Run them from your project directory. Every copy is a regular git worktree with its own branch.</p>
+    <div class="grid3">
+      <div class="card">
+        <span class="sig">start &lt;base_path&gt; &lt;name&gt;</span>
+        <p>Checks out a working copy, copies your shared files, creates a branch named <code>&lt;name&gt;</code>, runs your setup commands, and prints the copy's path.</p>
+        <div class="term"><pre><span class="ps">$</span> foresto start ./my-app add-auth
+<span class="out">.worktrees/add-auth</span></pre></div>
+      </div>
+      <div class="card">
+        <span class="sig">finish &lt;name&gt;</span>
+        <p>Stops if the branch has unpushed commits. Otherwise removes the copy, pulls the base branch, deletes the local branch, and runs your cleanup commands.</p>
+        <div class="term"><pre><span class="ps">$</span> foresto finish add-auth
+<span class="out">deleted branch 'add-auth'</span></pre></div>
+      </div>
+      <div class="card">
+        <span class="sig">list</span>
+        <p>Prints the name of every working copy of the current project, one per line.</p>
+        <div class="term"><pre><span class="ps">$</span> foresto list
+<span class="out">add-auth
+quick-silver-moon</span></pre></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="why" class="section">
+    <h2>What start and finish take care of</h2>
+    <p class="section-lede">A plain <code>git worktree add</code> checks out tracked files only, so a new copy starts without your <code>.env</code> or installed dependencies. Removing a copy by hand can also lose work that was never pushed. foresto handles both.</p>
+    <div class="grid3">
+      <div class="card">
+        <h3>Ignored files come along</h3>
+        <p><code>git worktree add</code> checks out tracked files only. <code>foresto start</code> also copies what your project needs to run. Declare it once in <code>.foresto.toml</code>, for example <code>.env</code>, <code>node_modules</code> or <code>secrets/local.env</code>. Symlinks are preserved, so pnpm's <code>node_modules</code> keeps its structure.</p>
+      </div>
+      <div class="card">
+        <h3>finish refuses to lose work</h3>
+        <p><code>foresto finish</code> stops with exit code 12 when the branch has commits that were never pushed. If the remote branch is already gone after a squash merge, it asks <code>gh pr view</code> whether the pull request was merged with the same head commit before it removes anything.</p>
+      </div>
+      <div class="card">
+        <h3>Output you can script</h3>
+        <p><code>start</code> prints the worktree path to stdout and nothing else. <code>list</code> prints names. Progress goes to stderr, so an agent or a shell script can capture the result directly.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="quick-start" class="section">
+    <h2>Quick start</h2>
+    <p class="section-lede">From the base project directory to a merged change.</p>
+    <div class="steps">
+      <div class="step">
+        <span class="step-no">1</span>
+        <div>
+          <h3>Install</h3>
+          <div class="term"><div class="term-bar"><span>shell</span><CopyButton command="uv tool install foresto" /></div><pre><span class="ps">$</span> uv tool install foresto</pre></div>
+        </div>
+      </div>
+      <div class="step">
+        <span class="step-no">2</span>
+        <div>
+          <h3>Start a working copy</h3>
+          <p>The path is printed so an agent can <code>cd</code> into it. The branch <code>add-auth</code> already exists.</p>
+          <div class="term"><div class="term-bar"><span>shell</span><CopyButton command="cd .worktrees/add-auth" /></div><pre><span class="ps">$</span> foresto start ./my-app add-auth
+<span class="out">creating git worktree .worktrees/add-auth...
+sharing non-git files...
+.worktrees/add-auth</span>
+<span class="ps">$</span> cd .worktrees/add-auth</pre></div>
+        </div>
+      </div>
+      <div class="step">
+        <span class="step-no">3</span>
+        <div>
+          <h3>Work, commit, open a pull request</h3>
+          <p>Any tool can run inside the copy. Push and merge as usual.</p>
+          <div class="term"><div class="term-bar"><span>shell</span></div><pre><span class="cm"># inside .worktrees/add-auth</span>
+<span class="ps">$</span> git push -u origin add-auth
+<span class="ps">$</span> gh pr create --fill</pre></div>
+        </div>
+      </div>
+      <div class="step">
+        <span class="step-no">4</span>
+        <div>
+          <h3>Finish</h3>
+          <p>Back in the base directory. <code>git pull</code> runs, the merged changes land in the base, and the local branch is deleted.</p>
+          <div class="term"><div class="term-bar"><span>shell</span><CopyButton command="foresto finish add-auth" /></div><pre><span class="ps">$</span> cd ../..
+<span class="ps">$</span> foresto finish add-auth
+<span class="out">removing .worktrees/add-auth...
+running: git pull
+deleted branch 'add-auth'</span></pre></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="config" class="section">
+    <h2>Configuration</h2>
+    <p class="section-lede">Put <code>.foresto.toml</code> in the project root. If the file does not exist, nothing is run.</p>
+    <div class="config">
+      <div class="term toml"><div class="term-bar"><span>.foresto.toml</span></div><pre><span class="k">[start]</span>
+<span class="k">commands</span> = [<span class="s">"npm install"</span>]
+<span class="k">share</span> = [<span class="s">".env"</span>, <span class="s">"node_modules"</span>]
+
+<span class="k">[finish]</span>
+<span class="k">commands</span> = [<span class="s">"npm install"</span>]</pre></div>
+      <ul>
+        <li><code>[start].commands</code> run inside the working copy after it is created.</li>
+        <li><code>[start].share</code> lists non-git files to copy. A pattern without <code>/</code> matches by name at any depth (<code>.env</code>, <code>node_modules</code>). A pattern with <code>/</code> matches a path from the project root (<code>secrets/local.env</code>).</li>
+        <li><code>[finish].commands</code> run in the base directory after the copy is removed.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="faq" class="section">
+    <h2>FAQ</h2>
+    <div class="faq">
+      <details open>
+        <summary>Which AI tools does foresto work with?</summary>
+        <p>Any tool that can run shell commands in your project. foresto is a plain CLI: it creates and removes directories and branches, and <code>start</code> prints the path of the new copy so a script or an agent can <code>cd</code> into it.</p>
+      </details>
+      <details>
+        <summary>Does it work on Windows?</summary>
+        <p>Yes. Windows, macOS and Linux are supported. When Windows does not allow creating symlinks, shared files are copied as real files and a warning is printed.</p>
+      </details>
+      <details>
+        <summary>Where do the working copies live?</summary>
+        <p>In <code>.worktrees/&lt;name&gt;</code> inside the base project. Each copy is a regular git worktree, so <code>git worktree list</code> and tools like lazygit show it.</p>
+      </details>
+      <details>
+        <summary>What do the exit codes mean?</summary>
+        <p>Each failure has its own code, from 1 (base path does not exist) to 13 (invalid <code>share</code> pattern). The full table is in the <a href="https://github.com/j4rviscmd/foresto#exit-codes">README</a>.</p>
+      </details>
+    </div>
+  </section>
+</BaseLayout>

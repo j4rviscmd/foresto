@@ -1,0 +1,5 @@
+---
+const { command } = Astro.props;
+---
+{/* Note: the global click handler in BaseLayout.astro swaps this label to "Copied" / "Copy failed"; aria-live announces that swap to screen readers. */}
+<button class="copy" type="button" data-copy={command} aria-label={`Copy: ${command}`} aria-live="polite">Copy</button>

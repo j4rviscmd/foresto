@@ -31,6 +31,7 @@ dependencies = ["psutil"]
 [project.urls]
 Repository = "https://github.com/j4rviscmd/foresto"
 Issues = "https://github.com/j4rviscmd/foresto/issues"
+Homepage = "https://j4rviscmd.github.io/foresto/"
 
 [project.scripts]
 foresto = "foresto.cli:main"
