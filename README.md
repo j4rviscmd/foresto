@@ -24,6 +24,16 @@ pip install foresto
 uv tool install git+https://github.com/j4rviscmd/foresto
 ```
 
+## Upgrade
+
+```bash
+# uv
+uv tool upgrade foresto
+
+# pip
+pip install --upgrade foresto
+```
+
 ## Usage
 
 | Command | Purpose | Example |
