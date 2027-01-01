@@ -48,5 +48,5 @@ ignore = ["E501"]
 
 [dependency-groups]
 dev = [
-    "ruff==0.17.6",
+    "ruff==0.17.8",
 ]
